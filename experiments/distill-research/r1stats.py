@@ -23,6 +23,21 @@ def angularError(pred, true):
     return np.degrees(np.arccos(np.clip((vectors(pred) * vectors(true)).sum(1), -1, 1)))
 
 
+def cameraGaze(head, gaze):
+    """(N, 2) camera-frame (yaw, pitch) of a gaze given relative to the head, both (N, 2) GazeGene angles: the gaze
+    direction vectors(gaze) in the head frame, rotated by the head pose (yaw about the vertical axis after
+    pitch about the horizontal one, so the head's forward axis goes to vectors(head))."""
+    g = vectors(gaze)
+    yaw, pitch = head[:, 0], head[:, 1]
+    # pitch up about x: forward (0, 0, 1) -> (0, sin p, cos p)
+    y1 = g[:, 1] * np.cos(pitch) + g[:, 2] * np.sin(pitch)
+    z1 = -g[:, 1] * np.sin(pitch) + g[:, 2] * np.cos(pitch)
+    # yaw about y: forward (0, 0, 1) -> (sin y, 0, cos y)
+    x2 = g[:, 0] * np.cos(yaw) + z1 * np.sin(yaw)
+    z2 = -g[:, 0] * np.sin(yaw) + z1 * np.cos(yaw)
+    return np.stack([np.arctan2(x2, z2), np.arcsin(np.clip(y1, -1, 1))], 1)
+
+
 def calibrationDraws(dataset, person, n, draws=DRAWS, k=CAL_FRAMES):
     """The 16 calibration frames of each draw: they depend only on dataset, person, n and the draw, never on the
     model. Seed: the first 8 bytes of sha256("eyegaze-r1-cal:<dataset>:<person>:<draw>"), big-endian."""

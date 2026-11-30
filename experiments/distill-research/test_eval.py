@@ -13,7 +13,9 @@ frames   chooses the test frames from the file lists and labels only, then finds
              centre to the gaze target, as in ../model-size/eval_mpii.py.
            RT-GENE: per person, the frames with a gaze label in label_combined.txt and an image in
              inpainted/face_after_inpainting, sessions in name order (s005 before s015), then by sequence number;
-             at most 1,000, evenly spaced. Labels in radians: gaze [right, up], head pose [right, up].
+             at most 1,000, evenly spaced. label_combined.txt gives the head pose and the gaze relative to the head,
+             [right, up] in radians; the label is the camera-frame gaze (r1stats.cameraGaze), the head pose is
+             kept in degrees, [right, up], for the bands.
 predict  runs one model on the face box of every valid frame through GazeDinoEngine._predictCrop, the engine's own
          preprocessing and model (.pt, .joblib or .mlpackage). OUT_DIR/pred_NAME.npz.
 report   scores every model on the frames valid for all of them (r1stats.py): per person, the mean over 20 draws of
@@ -76,7 +78,9 @@ def rtgeneFrames(root, people):
                     rows.append((sid, image, *labels[seq]))
         for i in s.evenlySpaced(len(rows), RTGENE_AT_MOST):
             sid, image, gaze, head = rows[i]
-            yield "rtgene", person, sid, image, np.array(gaze), np.degrees(head)
+            # [right, up] relative to the head -> GazeGene's (yaw, pitch) in the camera frame (README.md, T1 check)
+            label = s.cameraGaze(np.array([[-head[0], head[1]]]), np.array([[-gaze[0], gaze[1]]]))[0]
+            yield "rtgene", person, sid, image, label, np.degrees(head)
 
 
 def frames(args):
@@ -103,7 +107,7 @@ def frames(args):
             rows[k].append(v)
     landmarks.close()
     data = {k: np.array(v) for k, v in rows.items()}
-    np.savez(Path(args.out) / "frames.npz", **data)
+    np.savez(Path(args.out) / "frames.npz", **data, label_frame="camera")
     for dataset in np.unique(data["dataset"]):
         for person in np.unique(data["person"][data["dataset"] == dataset]):
             m = (data["dataset"] == dataset) & (data["person"] == person)
@@ -137,6 +141,12 @@ def report(args):
     data = np.load(out / "frames.npz")
     names = args.models.split(",")
     preds = {n: np.load(out / f"pred_{n}.npz")["pred"] for n in names}
+    if "label_frame" not in data:          # frames.npz written before the camera-frame RT-GENE labels
+        data = dict(data)
+        r = data["dataset"] == "rtgene"
+        head, gaze = np.radians(data["head"][r]), data["label"][r]
+        data["label"] = data["label"].copy()
+        data["label"][r] = s.cameraGaze(np.c_[-head[:, 0], head[:, 1]], np.c_[-gaze[:, 0], gaze[:, 1]])
     valid = (data["status"] == "ok") & np.all([np.isfinite(p[:, 0]) for p in preds.values()], 0)
     print(f"frames chosen {len(valid)}, scored {valid.sum()} (valid for {', '.join(names)})")
     errors = {n: {} for n in names}                            # (dataset, person) -> error

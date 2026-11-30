@@ -1,6 +1,6 @@
 # Distillation research line: more people from public datasets
 
-Status 2026-11-26: the rule for R1 is written (`RULE-R1.md`). Nothing has been extracted or trained yet.
+Status 2026-11-30: R1 is trained and tested, and it is **not better than v3** (results below). The RT-GENE label check of T1 passed; T1 is next.
 
 This is a research line, separate from the product student:
 
@@ -228,7 +228,125 @@ Extracted 2026-11-26 (`export_crops_video.py`, one frame every 2 s): 135,464 cro
    - Fix: commit `efa378a`, which re-iterates the loaders instead of caching them. The 4 finished epochs are unaffected: the leak only held memory and changed no computation.
    - R1 resumed on 2026-11-27 at 16:08 from `last.pt` after epoch 4, alone on the Mac mini, once Fabio's run had logged "ALL DONE". `last.pt` is written after every epoch, so a stop costs at most one epoch.
    - Selection gap to the teacher, mean over the 20 AVCAffe selection people: v3 3.93°, then 3.34° (epoch 1), 3.22°, 3.19°, 3.16° (epoch 4). This is the selection measure, not a test result.
-6. Measure R1 and apply the criterion. Write the results here.
+   - R1 ran all 30 epochs and ended on 2026-11-29 at 10:11. The selection gap kept falling to the last epoch: 2.69° at epoch 30, the checkpoint kept (v3 3.93°). GazeGene validation 3.41° (v3 3.40°). One image read failed in the whole run (MPII `p08_1149.jpg`, a transient disk error; the file is sound).
+6. Measure R1 and apply the criterion: below.
+
+### R1 results (2026-11-30)
+
+Test run on the Mac mini with `test_eval.py` (commit `c0ff66b`, then the RT-GENE label fix below): the teacher, v3 and R1 on the same frames, each `.pt` through `GazeDinoEngine._predictCrop` (MPS, fp16).
+
+**Frames:** 9,500 chosen, 7,548 scored (valid for all three models). The landmarks dropped the others:
+
+| Dataset | Person | Chosen | Scored | No face | Edge | Eyes closed |
+|---|---|---|---|---|---|---|
+| MPII | p10 | 300 | 286 | 0 | 14 | 0 |
+| MPII | p11 | 300 | 265 | 1 | 34 | 0 |
+| MPII | p12 | 300 | 245 | 40 | 14 | 1 |
+| MPII | p13 | 300 | 259 | 1 | 40 | 0 |
+| MPII | p14 | 300 | 285 | 0 | 15 | 0 |
+| RT-GENE | s003 | 1,000 | 688 | 1 | 3 | 308 |
+| RT-GENE | s004 | 1,000 | 889 | 0 | 47 | 64 |
+| RT-GENE | s005 (+s015) | 1,000 | 787 | 25 | 16 | 172 |
+| RT-GENE | s006 | 1,000 | 914 | 21 | 31 | 34 |
+| RT-GENE | s009 | 1,000 | 906 | 12 | 55 | 27 |
+| RT-GENE | s011 | 1,000 | 960 | 19 | 12 | 9 |
+| RT-GENE | s012 | 1,000 | 915 | 0 | 9 | 76 |
+| RT-GENE | s016 | 1,000 | 149 | 846 | 0 | 5 |
+
+The landmarks find no face in 846 of s016's 1,000 images; that person counts with 149 frames. The cause is not known yet (the images have not been looked at).
+
+**Calibrated angular error, mean over people (degrees):**
+
+| | Teacher | v3 | R1 |
+|---|---|---|---|
+| MPIIFaceGaze p10–p14 (5 people) | 6.40 | **6.30** | 6.38 |
+| RT-GENE test (8 people) | 12.89 | 12.52 | **12.32** |
+| MPIIFaceGaze uncalibrated | 9.73 | 9.41 | 9.48 |
+
+Per person (calibrated):
+
+| Person | Teacher | v3 | R1 |
+|---|---|---|---|
+| p10 | 5.92 | 5.70 | 5.92 |
+| p11 | 6.67 | 6.49 | 6.58 |
+| p12 | 7.78 | 7.67 | 7.71 |
+| p13 | 6.58 | 6.61 | 6.68 |
+| p14 | 5.03 | 5.03 | 5.03 |
+| s003 | 26.91 | 26.70 | 26.75 |
+| s004 | 11.63 | 11.16 | 11.31 |
+| s005 | 13.63 | 13.62 | 13.00 |
+| s006 | 12.17 | 10.37 | 10.38 |
+| s009 | 11.02 | 10.06 | 10.54 |
+| s011 | 9.46 | 9.29 | 9.10 |
+| s012 | 8.16 | 7.49 | 7.81 |
+| s016 | 10.15 | 11.45 | 9.64 |
+
+**Criterion:**
+
+| | Result | Holds |
+|---|---|---|
+| 1. R1 − v3 over the 13 people, 95% interval below 0 | −0.09° [−0.44, +0.15] | **no** |
+| 2. MPII alone ≤ +0.1° / RT-GENE alone ≤ +0.1° | +0.08° [+0.03, +0.16] / −0.20° [−0.73, +0.20] | yes |
+| 3. Sessions 2 and 3, no column more than 10% worse than v3 | still +13%, left +18% | **no** |
+| 4. Speed | not measured | — |
+
+**R1 is not better than v3.** Speed was not measured: criteria 1 and 3 already decide, and R1 has v3's architecture and export path.
+
+Recorded sessions, screen px, mean over sessions 2 and 3 (target / frame), each model with its own `ScreenCalibration`:
+
+| Model | cv | still | back | left | closer | down |
+|---|---|---|---|---|---|---|
+| Teacher | 91 | 63/70 | 115/121 | 136/147 | 102/105 | 180/183 |
+| v3 | 79 | 69/75 | 119/124 | 119/128 | 108/110 | 196/198 |
+| R1 | 68 | 78/81 | 127/134 | 140/146 | 116/116 | 202/204 |
+
+RT-GENE error per head yaw band, mean over people (people with ≥ 20 frames): |yaw| < 10°: teacher 11.61, v3 11.37, R1 11.10; 10–20°: 11.45 / 11.22 / 10.97; 20–30°: 14.11 / 13.73 / 13.62; ≥ 30°: 17.06 / 16.11 / 16.15 (7 people). All RT-GENE faces fall in the largest face-size band (the images are face crops), so the distance bands say nothing here.
+
+**Reading.** v3 is already at the teacher's level on the test people (6.30° against 6.40° on MPII, 12.52° against 12.89° on RT-GENE). R1 follows the teacher much more closely on unseen AVCAffe faces (selection gap 3.93° → 2.69°), but following it more closely does not lower the true error, because the teacher is not more accurate than v3. The limit is the teacher: hence T1.
+
+**RT-GENE labels: a correction.** The first scoring used the gaze columns of `label_combined.txt` as they are. The T1 conversion check (below), run on training people only, showed that this gaze is relative to the head: against the teacher the slopes were 0.16–0.46 and the uncalibrated median 21–38°; with the gaze rotated by the head pose they are 0.65–1.04 and 10–20°. The RT-GENE test labels are therefore the camera-frame gaze (`r1stats.cameraGaze`, in `test_eval.py`). Same frames and predictions, only the labels changed. With the head-relative labels the means were 10.36 / 10.18 / 10.22° and R1 − v3 over the 13 people +0.05° [−0.03, +0.14]. Both versions give the same verdict.
+
+Mac mini files: `/Volumes/HARD DISK/datasets/AVCAffe/gaze-distill-research/r1/test/` (`frames.npz`, `pred_*.npz`, `report.txt`, `report_headrelative.txt`, `sessions.txt`, `test.log`); RT-GENE test sessions in `/Volumes/RT-GENE-data/gaze-distill-research/r1/test-extracted/`; MPII p10–p14 in `/Volumes/HARD DISK/datasets/MPIIFaceGaze/gaze-distill-research/test/`.
+
+## T1: the teacher on real labelled faces
+
+The rule is in `RULE-T1.md`. Code: `train_t1.py` (`check`, `train`), run from the eye-gaze training code.
+
+### Label conversion check (2026-11-30, before training)
+
+The current teacher on at most 1,000 crops per session of the RT-GENE training people (the R1 distillation shards), against the converted labels. Per axis: the correlation and the slope of the line label = a + b × prediction; then the uncalibrated median angular error.
+
+**First conversion: fails.** The gaze columns as they are, turned into GazeGene angles (yaw = −right, pitch = up; the signs from the correlations, as the rt_gene code gives them):
+
+| Session | Corr yaw | Corr pitch | Slope yaw | Slope pitch | Median |
+|---|---|---|---|---|---|
+| s000 | +0.45 | +0.83 | 0.16 | 0.46 | 37.8° |
+| s007 | +0.85 | +0.71 | 0.35 | 0.40 | 21.3° |
+| s010 | +0.72 | +0.76 | 0.46 | 0.58 | 28.8° |
+
+The labels vary far less than the predictions (gaze std 11–18° horizontally against 28–32° for the predictions, head pose std 15–23°), and adding the head pose fixes the slopes (s000: 0.80 / 0.99, median 11.0°). The gaze of `label_combined.txt` is relative to the head.
+
+**Fixed conversion: passes.** Head pose and gaze both in GazeGene angles; the gaze direction rotated by the head pose (pitch about the horizontal axis, then yaw about the vertical one) into the camera frame (`r1stats.cameraGaze`):
+
+| Session / person | Crops | Corr yaw | Corr pitch | Slope yaw | Slope pitch | Median |
+|---|---|---|---|---|---|---|
+| s000 | 1,000 | +0.94 | +0.86 | 0.82 | 1.01 | 10.16° |
+| s002 | 1,000 | +0.87 | +0.87 | 0.65 | 1.04 | 20.63° |
+| s014 (s002) | 1,000 | +0.92 | +0.64 | 0.68 | 0.66 | 15.20° |
+| s007 | 1,000 | +0.93 | +0.79 | 0.90 | 0.68 | 12.96° |
+| s008 | 1,000 | +0.94 | +0.89 | 0.78 | 1.04 | 19.52° |
+| s010 | 1,000 | +0.80 | +0.94 | 0.84 | 0.99 | 17.47° |
+| **person s002** (s002 + s014) | 2,000 | +0.90 | +0.72 | 0.66 | 0.84 | **17.21°** |
+
+All five people: same sign on both axes, slopes between 0.5 and 2, median under 20°. Session s002 alone is at 20.6°; the rule speaks of people, and person s002 is at 17.2°.
+
+### Training (implementation, fixed before it starts)
+
+- An epoch is 500 batches of 32: 16 GazeGene crops and 16 real crops, as R1.
+- Real faces: the MPIIFaceGaze p00–p09 crops of v2 and v3 (28,599, labels from `pXX.txt`), and the R1 shards of s000, s002, s014, s007, s008, s010 (labels from `label_combined.txt`). The 15 people weigh the same.
+- Selection: s001 and s013, at most 1,000 crops each, evenly spaced; calibration draws seeded with dataset `rtgene-t1sel`.
+- GazeGene validation: the split of `load_gazegene` with Run 3's settings (50 subjects, 200 frames), measured for the teacher at the start with the same code; an epoch more than 0.3° above it is not eligible.
+- Mac mini, background QoS and nice 19, with a guard that stops the run above 12 GB of swap; `last.pt` after every epoch.
 
 ## R2: ETH-XGaze (when the link arrives)
 
