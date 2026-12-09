@@ -1,6 +1,6 @@
 # Distillation research line: more people from public datasets
 
-Status 2026-12-09: R1 is trained and tested, and it is **not better than v3** (results below). T1 ran 8 epochs and stopped early by a fault of the trainer; it has no chosen checkpoint and no test yet (T1 section).
+Status 2026-12-09: R1 is trained and tested, and it is **not better than v3** (results below). T1 ran 8 epochs and stopped early by a fault of the trainer's patience; it resumes from epoch 8 to 30 with the patience fixed (T1 section).
 
 This is a research line, separate from the product student:
 
@@ -369,9 +369,22 @@ About 75 min per epoch. No epoch was under 2.53°, so no `best.pt` was written; 
 **Two faults of the run, not of T1:**
 
 - **Patience.** The counter grows on every epoch that is not a new best, eligible or not. With no eligible epoch it reached 8 at epoch 8 and stopped the run, while GazeGene was coming down (3.24 → 2.82 → 2.72°) and the selection error was at its lowest. `RULE-T1.md` gives patience 8 for selection, not a stop before any epoch could be chosen.
-- **Eligibility limit.** `RULE-T1.md` sets it at 0.3° above the teacher's 3.24°, so 3.54°. The trainer measured the teacher again (2.23°) and used 2.53°. Under the rule as written, all 8 epochs are eligible, epoch 8 is the best so far (8.01°) and the run would have gone on. Why the same teacher gives 2.23° here and 3.24° in Run 3 is not yet known (validation frames or split): until it is, neither number is a sound reference for criterion 3.
+- **Eligibility limit.** `RULE-T1.md` sets it at 0.3° above the teacher's 3.24°, so 3.54°. The trainer measured the teacher again (2.23°) and used 2.53°, as the implementation notes above say (committed before the run). Under 3.54°, all 8 epochs would be eligible.
 
-The T1 decision is therefore open: the run is incomplete, not a negative result.
+**Why 2.23° and not 3.24° (checked 2026-12-09, no training).**
+
+- The split is the one of Run 3: `load_gazegene` takes the first 50 subjects in name order, frames 0–199 of each camera, and an 80/20 frame-level split with seed 42; 90,000 samples, as Run 3.
+- On the Mac mini the same teacher gives 2.22–2.23° on this split in every run since 2026-11-09 (distill, distill2, distill3, T1).
+- 3.24° was measured in April by Run 3 on another machine and on another copy of the face crops. The Mac mini copy was written on 2026-11-06 (100,800 images: 56 subjects × 9 cameras × 200 frames); the April copy is no longer available, so the cause of the difference cannot be checked.
+- Same code, data and machine for the teacher and T1 make 2.23° the comparable reference. **The limit stays 2.53°.**
+- Reference, not part of the criterion: on the 6 GazeGene subjects the teacher never saw (subject55, 56, 6, 7, 8, 9; 10,800 frames) the teacher is at **4.58°** (`held_out_teacher.json` on the Mac mini). The frame-level split puts validation frames next to training frames, so 2.23° is an easier measure.
+
+**Resume (decided 2026-12-09, before resuming).**
+
+- Only the patience is fixed (`train_t1.py`): it counts from the first eligible epoch. On resume, a counter from epochs before any eligible one restarts at 0.
+- `last.pt` of epoch 8 holds the weights, the AdamW state and the cosine schedule (`last_epoch` 8, lr 4.18e-6), so the run goes on as the same run up to epoch 30, with the same output folder and `training_log.csv`.
+- Nothing else changes: limit 2.53°, selection on s001 and s013, the four criteria of `RULE-T1.md`.
+- If an epoch goes under 2.53°, the best eligible one goes to the final test. **If none does, T1 does not pass and is closed.**
 
 ## R2: ETH-XGaze (when the link arrives)
 

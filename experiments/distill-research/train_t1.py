@@ -22,7 +22,8 @@ train  fine-tunes every layer from the teacher at 5e-6 (AdamW, cosine), each bat
        yaw). An epoch is --max_batches batches. After each epoch: the GazeGene validation error, and the mean
        calibrated error (r1stats.py, 16 frames, 20 draws) over the selection people s001 and s013, at most 1,000
        crops each, evenly spaced. Kept: the lowest selection error among epochs whose GazeGene error is at most the
-       teacher's + 0.3 deg; a tie goes to the earlier epoch. last.pt after every epoch, for --resume.
+       teacher's + 0.3 deg; a tie goes to the earlier epoch. Patience counts from the first eligible epoch. last.pt
+       after every epoch, for --resume.
 """
 import argparse
 import csv
@@ -205,6 +206,7 @@ def train(args):
         scheduler.load_state_dict(state["scheduler"])
         start, best, bestEpoch, noImprove, teacherVal = (state["epoch"] + 1, state["best"], state["best_epoch"],
                                                          state["no_improve"], state["teacher_val"])
+        noImprove = noImprove if bestEpoch else 0  # runs of 2026-11-30 counted epochs before any eligible one
         print(f"[T1] resumed after epoch {state['epoch']}", flush=True)
     else:
         teacherVal, sel, per = validate(model)
@@ -243,7 +245,7 @@ def train(args):
             torch.save({"epoch": epoch, "val_err_deg": gg, "selection_deg": sel, "model": model.state_dict()},
                        out / "best.pt")
             print(f"  best T1 saved (selection {sel:.2f} deg, GazeGene {gg:.2f} deg)", flush=True)
-        else:
+        elif bestEpoch:  # patience counts from the first eligible epoch
             noImprove += 1
         torch.save({"run": run, "epoch": epoch, "model": model.state_dict(), "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(), "best": best, "best_epoch": bestEpoch,
