@@ -1,6 +1,6 @@
 # Distillation research line: more people from public datasets
 
-Status 2026-11-30: R1 is trained and tested, and it is **not better than v3** (results below). The RT-GENE label check of T1 passed; T1 is next.
+Status 2026-12-09: R1 is trained and tested, and it is **not better than v3** (results below). T1 ran 8 epochs and stopped early by a fault of the trainer; it has no chosen checkpoint and no test yet (T1 section).
 
 This is a research line, separate from the product student:
 
@@ -347,6 +347,31 @@ All five people: same sign on both axes, slopes between 0.5 and 2, median under 
 - Selection: s001 and s013, at most 1,000 crops each, evenly spaced; calibration draws seeded with dataset `rtgene-t1sel`.
 - GazeGene validation: the split of `load_gazegene` with Run 3's settings (50 subjects, 200 frames), measured for the teacher at the start with the same code; an epoch more than 0.3° above it is not eligible.
 - Mac mini, background QoS and nice 19, with a guard that stops the run above 12 GB of swap; `last.pt` after every epoch.
+
+### Run (2026-11-30 14:44 → 2026-12-01 01:33)
+
+The current teacher measured at the start by `train_t1.py`: GazeGene validation 2.23°, selection 11.28° (s001 8.78°, s013 13.79°). Eligibility limit used by the code: 2.23 + 0.3 = 2.53°.
+
+| Epoch | Loss | GazeGene val | Selection | s001 | s013 |
+|---|---|---|---|---|---|
+| teacher | | 2.23° | 11.28° | 8.78° | 13.79° |
+| 1 | 6.00° | 3.15° | 9.41° | 7.37° | 11.46° |
+| 2 | 5.34° | 3.09° | 8.25° | 6.90° | 9.59° |
+| 3 | 5.16° | 3.25° | 8.29° | 7.30° | 9.29° |
+| 4 | 5.06° | 2.86° | 8.91° | 7.47° | 10.35° |
+| 5 | 5.01° | 3.39° | 8.30° | 7.84° | 8.75° |
+| 6 | 4.83° | 3.24° | 8.61° | 8.25° | 8.97° |
+| 7 | 4.79° | 2.82° | 8.46° | 7.58° | 9.34° |
+| 8 | 4.74° | 2.72° | 8.01° | 7.73° | 8.29° |
+
+About 75 min per epoch. No epoch was under 2.53°, so no `best.pt` was written; the run stopped after epoch 8 with "no improvement for 8 epochs". `last.pt` of epoch 8 is on the Mac mini (`/Volumes/HARD DISK/datasets/AVCAffe/gaze-distill-research/t1/train/t1_20261130_144631/`). No test was run.
+
+**Two faults of the run, not of T1:**
+
+- **Patience.** The counter grows on every epoch that is not a new best, eligible or not. With no eligible epoch it reached 8 at epoch 8 and stopped the run, while GazeGene was coming down (3.24 → 2.82 → 2.72°) and the selection error was at its lowest. `RULE-T1.md` gives patience 8 for selection, not a stop before any epoch could be chosen.
+- **Eligibility limit.** `RULE-T1.md` sets it at 0.3° above the teacher's 3.24°, so 3.54°. The trainer measured the teacher again (2.23°) and used 2.53°. Under the rule as written, all 8 epochs are eligible, epoch 8 is the best so far (8.01°) and the run would have gone on. Why the same teacher gives 2.23° here and 3.24° in Run 3 is not yet known (validation frames or split): until it is, neither number is a sound reference for criterion 3.
+
+The T1 decision is therefore open: the run is incomplete, not a negative result.
 
 ## R2: ETH-XGaze (when the link arrives)
 
