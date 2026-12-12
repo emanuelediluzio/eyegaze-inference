@@ -1,6 +1,6 @@
 # Distillation research line: more people from public datasets
 
-Status 2026-12-09: R1 is trained and tested, and it is **not better than v3** (results below). T1 ran 8 epochs and stopped early by a fault of the trainer's patience; it resumes from epoch 8 to 30 with the patience fixed (T1 section).
+Status 2026-12-09: R1 is trained and tested, and it is **not better than v3** (results below). T1 (teacher fine-tuned on real faces) is much better on the MPII and RT-GENE test people (−2.34° over 13 people) but worse on the recorded sessions, so under `RULE-T1.md` it is **not better than the current teacher** (T1 results).
 
 This is a research line, separate from the product student:
 
@@ -385,6 +385,81 @@ About 75 min per epoch. No epoch was under 2.53°, so no `best.pt` was written; 
 - `last.pt` of epoch 8 holds the weights, the AdamW state and the cosine schedule (`last_epoch` 8, lr 4.18e-6), so the run goes on as the same run up to epoch 30, with the same output folder and `training_log.csv`.
 - Nothing else changes: limit 2.53°, selection on s001 and s013, the four criteria of `RULE-T1.md`.
 - If an epoch goes under 2.53°, the best eligible one goes to the final test. **If none does, T1 does not pass and is closed.**
+
+### Resumed run (2026-12-11 08:41 → 2026-12-12 19:47)
+
+Two stops, both after `last.pt` was written, so no finished epoch was lost: at 10:49 on 11 Dec the process was killed (exit 137; swap 6.1 GB, not the guard; the system log does not say by whom), and at about 15:20 the Mac mini switched off. Both times the run went on from `last.pt` of epoch 10.
+
+| Epoch | GazeGene val | Selection | s001 | s013 | |
+|---|---|---|---|---|---|
+| 9 | 3.14° | 8.02° | 7.29° | 8.75° | |
+| 10 | 2.81° | 7.91° | 7.58° | 8.24° | |
+| 12 | 2.63° | 7.88° | 7.69° | 8.07° | |
+| 14 | 2.66° | 7.77° | 7.24° | 8.29° | |
+| 17 | 2.55° | 7.70° | 7.25° | 8.15° | |
+| 19 | 2.50° | 8.05° | 7.48° | 8.62° | first eligible |
+| 22 | 2.30° | 7.85° | 7.20° | 8.49° | |
+| 23 | 2.43° | 7.82° | 7.36° | 8.28° | |
+| **27** | **2.23°** | **7.81°** | 7.13° | 8.48° | **chosen** |
+| 30 | 2.23° | 7.84° | 7.16° | 8.52° | |
+
+Eligible epochs: 19, 21–30. The chosen one is epoch 27 (`best.pt`, 348 MB, on the Mac mini in `t1/train/t1_20261130_144631/`).
+
+## T1 results (2026-12-12)
+
+Same frames, face boxes, calibration draws and bootstrap as the R1 test (7,548 of 9,500 frames scored); the teacher and v3 predictions are those of the R1 test. Script on the Mac mini: `research/run_test_t1.sh`; output in `t1/test/` (`report.txt`, `sessions.txt`, `test.log`).
+
+**Calibrated error per person (degrees):**
+
+| Person | Teacher | v3 | T1 |
+|---|---|---|---|
+| p10 | 5.92 | 5.70 | 3.44 |
+| p11 | 6.67 | 6.49 | 5.62 |
+| p12 | 7.78 | 7.67 | 5.50 |
+| p13 | 6.58 | 6.61 | 5.21 |
+| p14 | 5.03 | 5.03 | 4.33 |
+| **MPII mean** | **6.40** | **6.30** | **4.82** |
+| s003 | 26.91 | 26.70 | 26.87 |
+| s004 | 11.63 | 11.16 | 8.41 |
+| s005 | 13.63 | 13.62 | 10.91 |
+| s006 | 12.17 | 10.37 | 6.44 |
+| s009 | 11.02 | 10.06 | 8.60 |
+| s011 | 9.46 | 9.29 | 6.55 |
+| s012 | 8.16 | 7.49 | 6.51 |
+| s016 | 10.15 | 11.45 | 6.34 |
+| **RT-GENE mean** | **12.89** | **12.52** | **10.08** |
+
+T1 − teacher, mean over people [95% bootstrap over people]: all 13 people −2.34° [−3.12, −1.60]; MPII −1.58° [−2.18, −0.97]; RT-GENE −2.81° [−3.90, −1.75].
+
+**Recorded sessions** (mean of sessions 2 and 3, target px, as in `../distill-v3`):
+
+| Model | cv | still | back | left | closer | down |
+|---|---|---|---|---|---|---|
+| Teacher | 91 | 63 | 115 | 136 | 102 | 180 |
+| v3 | 79 | 69 | 119 | 119 | 108 | 196 |
+| T1 | 82 | 79 | 153 | 140 | 166 | 205 |
+| T1 vs teacher | −10% | **+25%** | **+33%** | +3% | **+63%** | **+14%** |
+
+Session 3 is the worse one (closer 211 against 100, still 97 against 54); in session 2 T1 is better than the teacher on still, left and down.
+
+**Criterion (`RULE-T1.md`):**
+
+| | Criterion | Result | |
+|---|---|---|---|
+| 1 | all test people, interval below 0 | −2.34° [−3.12, −1.60] | passes |
+| 2 | MPII and RT-GENE each ≤ +0.1° | −1.58°, −2.81° | passes |
+| 3 | GazeGene within 0.3° of the teacher | 2.23° against 2.23° | passes |
+| 4 | no session column > 10% worse | still +25%, back +33%, closer +63%, down +14% | **fails** |
+
+**T1 is not better than the current teacher under the rule**, so no student is distilled from it and nothing goes to N2uCore.
+
+**Also reported.**
+
+- Uncalibrated error: on MPII the mean is 6.05° against 9.73° for the teacher.
+- The gain holds in every RT-GENE head-yaw band. For example, |yaw| ≥ 30°: 13.40° against 17.06°.
+- s003 stays at about 27° for all three models.
+
+**Reading.** On both public test sets the real labels help a lot: 22–25% less calibrated error, on people never seen. On the recorded sessions T1 is worse, above all when the person moves closer or keeps still. The sessions are 2 recordings with Iride's camera and screen calibration. The rule gives them a veto on purpose, because they are the use that matters. Why T1 loses there is not known: the test faces were never examined against the session faces.
 
 ## R2: ETH-XGaze (when the link arrives)
 
