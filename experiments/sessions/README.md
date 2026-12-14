@@ -2,28 +2,60 @@
 
 `record_session.py` records one gaze calibration session: fullscreen targets plus webcam frames with timestamps. It is one file and runs on macOS, Windows and Linux. Its dependencies (opencv-python 4.14, numpy) are declared at the top of the file (PEP 723), so `uv` installs Python and them on its own: nothing else is needed. The protocol and the use of the sessions are in `../distill-research/RULE-T2.md`.
 
-## Install and check (2 minutes)
+## Install and check (5 minutes)
 
-1. Install uv, once. On Windows, in PowerShell:
+### On a Mac, from zero
 
-   ```
-   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-   ```
-
-   On macOS or Linux, in a terminal:
+1. Copy `record_session.py` to a folder, for example `Downloads`.
+2. Open **Terminal** (Spotlight: Cmd+Space, type "Terminal").
+3. Install uv. This takes one line, needs no administrator password and is done only once:
 
    ```
    curl -LsSf https://astral.sh/uv/install.sh | sh
    ```
 
-   Then open a new terminal.
-2. In the folder that holds `record_session.py`, run:
+4. Close Terminal and open it again, so that the `uv` command is found.
+5. Go to the folder and run the check:
 
    ```
+   cd ~/Downloads
    uv run record_session.py --check
    ```
 
-   The first run downloads Python and OpenCV, which takes about a minute.
+   The first time, uv downloads Python and OpenCV, which takes about a minute.
+6. **Camera permission, first run only.** macOS asks whether Terminal may use the camera. Click **Allow**.
+   - The script stops with "Camera 0 non disponibile" on this first run.
+   - Run the same command again.
+   - If the question does not appear, or was refused: System Settings > Privacy & Security > Camera, turn on Terminal, quit Terminal (Cmd+Q), and start again from step 5.
+7. If the Mac has an external monitor, the window opens on the main display. That is the screen to look at.
+
+### On Windows
+
+1. Copy `record_session.py` to a folder, for example `Downloads`.
+2. Install uv, once. In PowerShell:
+
+   ```
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+3. Open a new PowerShell and run:
+
+   ```
+   cd ~\Downloads
+   uv run record_session.py --check
+   ```
+
+   Windows may ask for camera access: allow it.
+
+### On Linux
+
+Install uv:
+
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Then, in a new terminal, run `uv run record_session.py --check`.
 
 **What `--check` does.** It records nothing. It opens the camera and the fullscreen window, with a red numbered mark in each corner of the screen.
 
