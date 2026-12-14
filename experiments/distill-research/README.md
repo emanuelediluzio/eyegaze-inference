@@ -562,7 +562,12 @@ These are the values of the T1 analysis.
 **`eth_xgaze.py` on a fake archive** (`eth_xgaze.py fake`).
 
 - The archive has 20 people with labels, 30 patches each, cut from session 2. It also holds one person without labels in `test/` and a file that is not an h5.
-- With 5 GB free and the 20 GB margin of the rule, the pass stopped before writing anything. With a 1 GB margin for the test:
+- With the temporary folder on the internal disk (5 GB free), the first version stopped before writing anything, under the 20 GB margin of the rule.
+- That version is corrected; the margin stays 20 GB and cannot be lowered. The temporary files go to the APFS image `/Volumes/ETH-XGaze-tmp`, which `eth_tmp_image.sh` creates on the HARD DISK; the HARD DISK is FAT32 and takes no file over 4 GB.
+  - Space is checked both in the image and on the HARD DISK.
+  - The pass stops if the internal disk falls under 2 GB.
+  - A temporary or output folder on the internal disk is refused.
+- With the image:
   - 20 people extracted, 600 of 600 patches kept;
   - the person without labels skipped;
   - the temporary h5 files deleted;

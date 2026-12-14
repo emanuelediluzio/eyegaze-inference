@@ -1,12 +1,15 @@
 """ETH-XGaze 224 for T2 (RULE-T2.md): one sequential pass over the archive, Iride's face crops, the person split.
 
-    python eth_xgaze.py extract N2UCORE_DIR ARCHIVE.tar.gz OUT_DIR --tmp TMP_DIR
+    python eth_xgaze.py extract N2UCORE_DIR ARCHIVE.tar.gz OUT_DIR [--tmp TMP_DIR --host HOST_VOLUME]
     python eth_xgaze.py split OUT_DIR
     python eth_xgaze.py fake N2UCORE_DIR TEACHER.pt SESSION_DIR OUT.tar.gz [--people 6] [--flip]
 
 extract  reads the archive once, in order (gzip -dc into tarfile's stream mode): it is never extracted whole. Every
-         member named .../subjectNNNN.h5 is written to TMP_DIR, read, and deleted. Before writing a member, the free
-         space of TMP_DIR must be at least 3 x its size + 20 GB (--margin_gb), otherwise the pass stops (a rerun skips the people
+         member named .../subjectNNNN.h5 is written to TMP_DIR, read, and deleted. TMP_DIR (default
+         /Volumes/ETH-XGaze-tmp, an APFS image kept on the HARD DISK, which is FAT32 and takes no file over 4 GB) and
+         OUT_DIR must not be on the internal disk. Before writing a member, the free space of TMP_DIR and of HOST_VOLUME
+         (the disk that holds the image, default /Volumes/HARD DISK) must each be at least 3 x its size + 20 GB
+         (RULE-T2.md), and the internal disk must keep 2 GB, otherwise the pass stops (a rerun skips the people
          already done, but reads the archive again). People without face_gaze (the official test people) are
          counted and skipped. Of a person's frames (all cameras), 1,200 are drawn with seed (42, person number);
          each drawn patch (BGR, as stored) is padded by PAD px, so that the face box can lie inside the image, and goes
@@ -42,6 +45,9 @@ import numpy as np
 PAD = 64
 DRAW, DRAW_EVAL = 1200, 600
 GB = 1 << 30
+MARGIN = 20 * GB          # RULE-T2.md
+INTERNAL_MIN = 2 * GB     # the Mac mini's internal disk: below this everything stops
+TMP, HOST = "/Volumes/ETH-XGaze-tmp", "/Volumes/HARD DISK"
 MEMBER = re.compile(r"(?:^|/)(subject\d{4})\.h5$")
 
 
@@ -117,6 +123,10 @@ def extract(args):
 
     out, tmp = Path(args.out), Path(args.tmp)
     out.mkdir(parents=True, exist_ok=True); tmp.mkdir(parents=True, exist_ok=True)
+    internal = os.stat(Path.home()).st_dev
+    for folder in (out, tmp):
+        if os.stat(folder).st_dev == internal:
+            raise SystemExit(f"{folder} is on the internal disk: use the HARD DISK")
     manifestPath = out / "manifest.json"
     manifest = json.loads(manifestPath.read_text()) if manifestPath.exists() else {}
     cropper = Cropper(args.n2ucore)
@@ -127,10 +137,13 @@ def extract(args):
         subject = m.group(1)
         if subject in manifest:
             continue
-        free = shutil.disk_usage(tmp).free
-        if free < 3 * size + args.margin_gb * GB:
-            print(f"stop: {free / GB:.0f} GB free in {tmp}, {subject} needs {(3 * size + args.margin_gb * GB) / GB:.0f} GB",
-                  flush=True)
+        need = 3 * size + MARGIN
+        short = [f"{d}: {shutil.disk_usage(d).free / GB:.0f} GB free, needs {need / GB:.0f}"
+                 for d in (tmp, args.host) if shutil.disk_usage(d).free < need]
+        if shutil.disk_usage(Path.home()).free < INTERNAL_MIN:
+            short.append(f"internal disk under {INTERNAL_MIN / GB:.0f} GB")
+        if short:
+            print(f"stop before {subject}: " + "; ".join(short), flush=True)
             break
         h5path = tmp / f"{subject}.h5"
         with open(h5path, "wb") as dst:
@@ -220,8 +233,9 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="step", required=True)
     e = sub.add_parser("extract")
-    e.add_argument("n2ucore"); e.add_argument("archive"); e.add_argument("out"); e.add_argument("--tmp", required=True)
-    e.add_argument("--margin_gb", type=float, default=20, help="free space kept beyond 3 x the member (RULE-T2: 20)")
+    e.add_argument("n2ucore"); e.add_argument("archive"); e.add_argument("out")
+    e.add_argument("--tmp", default=TMP, help="temporary h5 files: an APFS image on the HARD DISK, never the internal disk")
+    e.add_argument("--host", default=HOST, help="the disk that holds the --tmp image, checked for space too")
     s = sub.add_parser("split")
     s.add_argument("out")
     f = sub.add_parser("fake")
