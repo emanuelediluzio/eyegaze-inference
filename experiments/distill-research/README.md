@@ -459,9 +459,53 @@ Session 3 is the worse one (closer 211 against 100, still 97 against 54); in ses
 - The gain holds in every RT-GENE head-yaw band. For example, |yaw| ≥ 30°: 13.40° against 17.06°.
 - s003 stays at about 27° for all three models.
 
-**Reading.** On both public test sets the real labels help a lot: 22–25% less calibrated error, on people never seen. On the recorded sessions T1 is worse, above all when the person moves closer or keeps still. The sessions are 2 recordings with Iride's camera and screen calibration. The rule gives them a veto on purpose, because they are the use that matters. Why T1 loses there is not known: the test faces were never examined against the session faces.
+**Reading.** On both public test sets the real labels help a lot: 22–25% less calibrated error, on people never seen. On the recorded sessions T1 is worse, above all when the person moves closer or keeps still. The sessions are 2 recordings with Iride's camera and screen calibration. The rule gives them a veto on purpose, because they are the use that matters. Why T1 loses there: next section.
 
-## R2: ETH-XGaze (when the link arrives)
+### T1 on the recorded sessions: why it loses (2026-12-14, after the verdict)
+
+`session_t1.py`, on the Mac mini. It uses the same angles and the same ScreenCalibration as `compare_models.py`. Head pose comes from the FaceLandmarker matrix, on every 6th settled frame. It also measures light and sharpness on the face box. This does not change the verdict.
+
+**The two sessions are not the same setup:**
+
+| | Session 2 | Session 3 |
+|---|---|---|
+| Screen | 1440×900 (the laptop's) | 1920×1080 (an external monitor) |
+| Head yaw at calibration | 1° | 11° (camera off the screen axis) |
+| Distance at calibration | 43 cm | 46 cm |
+| Head yaw, calibration → closer / down | +6°, +3° | −10°, −10° |
+| Faces found, every phase | 100% | 100% |
+| Face brightness / sharpness | 128–148 / 86–139 | 142–156 / 120–164 |
+| Calibration cv, teacher / T1 | 60 / 56 px | 122 / 109 px |
+
+Session 3 is a harder setup, not a broken recording:
+
+- the face is found in every frame, and the light and sharpness are as good as in session 2;
+- the calibration error doubles for both models, not for T1 alone;
+- T1's own calibration is the better one: cv 109 against 122 px, fit 55 against 72 px.
+
+**What T1 does differently:**
+
+- **Narrower angles.** Over the 16 calibration targets, T1's angles span 37° in yaw against 44–48° for the teacher, and 14–18° in pitch against 18–22°.
+  - In session 2 the targets span about 29° × 19° at 43 cm, if the laptop screen is about 30 cm wide. T1 is the closer to that.
+  - The screen calibration then spends 25–30% more pixels per degree on T1. Every error and every shift of its angles grows by the same amount on the screen.
+- **Steadier output.** Frame jitter inside a target is 0.60° / 0.43–0.57° for T1 against 0.84–0.87° / 0.66–0.98° for the teacher.
+- **Larger shifts when only the distance changes.** For the same targets, T1's median angle moves more than the teacher's:
+  - session 2, back: pitch +2.8° against +0.6°;
+  - session 3, closer: −2.6° against −1.3°; back: yaw −2.5° against −1.5°.
+
+  "back" is worse for T1 in both sessions: 165 against 118 px, and 142 against 111 px.
+- **In session 3 the head turns about 10° between calibration and "closer" / "down".** With T1's gain, that turn gives the large vertical biases: +196 and +237 px against +63 and +129 px for the teacher.
+
+**Reading: mostly the model, made larger by the setup.**
+
+- The model's part:
+  - T1's output is more sensitive to the face's distance (its scale in the crop): this shows in both sessions;
+  - its narrower angles cost more pixels per degree.
+- The setup's part: session 3 adds a large screen, an off-axis camera and a 10° head turn between calibration and test, which make both effects larger.
+- In session 2, with the camera on the screen axis, T1 is better on still, left and down.
+
+Not checked: whether a calibration that uses the head position would remove the distance effect. Two sessions of one person cannot separate these causes.
+
 
 With a new rule, committed before use.
 
