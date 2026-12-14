@@ -506,7 +506,7 @@ Session 3 is a harder setup, not a broken recording:
 
 Not checked: whether a calibration that uses the head position would remove the distance effect. Two sessions of one person cannot separate these causes.
 
-
+## R2: ETH-XGaze (downloaded 2026-12-11)
 With a new rule, committed before use.
 
 - The 224 version gives normalized face patches. The tracking landmarks run on each patch and Iride's box is cut from it.
