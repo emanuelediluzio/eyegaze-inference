@@ -19,24 +19,21 @@ python record_session.py --check
 
 ## What is needed
 
-- A tape measure or a 1 m ruler.
 - A chair without wheels, if possible.
 - Even light on the face, with no window behind the person.
 - Glasses: either kept on or taken off for the whole session.
-- For the "turn" phase, a sticky note, only if the script asks for one. It does so when the mark would fall off the screen.
-- About 12 minutes: 2 for the questions, about 10 for the recording.
-- Ideally a second person, who reads the tape while the recorded person keeps still.
+- About 12 minutes: 1 for the questions, about 10 for the recording.
 
-## Distances
+No tape measure is needed. The movements are estimated by eye. The real distance and head turn of each phase are measured afterwards from the frames.
 
-The distance is measured **from the outer corner of the eye to the screen glass**, horizontally.
+## Movements
 
-- **Calibration.** Before starting, sit as you will stay and measure. The script asks for this number. Also measure the width of the lit part of the screen, without the frame.
-- **far and near.** The script asks for the calibration distance + 15 cm and − 15 cm.
-  - Lean back or forward until the tape reads that value.
-  - With OpenCV 4 the screen also shows a distance estimated from the size of the face. It is only a guide; the tape decides.
-- **back, left, closer, down.** These are approximate, as in the earlier sessions.
-- **turn.** Return to the calibration distance and turn the head right until the nose points at the red mark: about 15°. Then follow the targets with the eyes only.
+| Phase | What to do |
+|---|---|
+| far | move about 15 cm (a hand span) farther from the screen than at calibration |
+| near | move about 15 cm nearer than at calibration |
+| back, left, closer, down | as the screen says; these are approximate too |
+| turn | return to the calibration position and turn the head right until the nose points at the red mark on the right edge; then follow the targets with the eyes only |
 
 ## Configurations (RULE-T2)
 
@@ -44,7 +41,7 @@ The distance is measured **from the outer corner of the eye to the screen glass*
 |---|---|
 | 1 `laptop` | the laptop's own screen and camera, at the usual distance |
 | 2 `external` | an external monitor, with the camera off its axis (for example the laptop's camera beside the monitor) |
-| 3 `far65` | 65–70 cm from the screen |
+| 3 `far65` | far from the screen, about an outstretched arm (65–70 cm) |
 | 4 `other` | anything else, described in the note |
 
 ## Running
@@ -53,7 +50,7 @@ The distance is measured **from the outer corner of the eye to the screen glass*
 python record_session.py
 ```
 
-1. Answer the questions: consent, a person code such as P03 (no names), the configuration, the distance, the screen width, where the camera is, and notes.
+1. Answer the questions: consent, a person code such as P03 (no names), the configuration, where the camera is, and notes.
 2. Each phase starts with a camera preview and an instruction. Press **Space** when in position. **Esc** aborts, at the pauses only.
 3. During the targets, keep the head still and look at the centre of each target.
 
@@ -67,7 +64,7 @@ Each session is written to `gaze_sessions/<person>_<config>_<date-time>/`. It ho
 
 - `frames/NNNNNN.jpg`: 640×480 frames;
 - `log.jsonl`: one line per frame, with time, phase, target and target position in px;
-- `session.json`: the answers, the screen size and px per cm, the camera, platform and OpenCV version, and the face width per phase.
+- `session.json`: the answers, the screen size, the camera, platform and OpenCV version, and the face width per phase.
 
 The files contain images of the face. They go only to the Mac mini, like the other data.
 

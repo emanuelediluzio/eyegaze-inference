@@ -7,12 +7,12 @@ One file, needs only Python 3.8+, opencv-python and numpy:
     python record_session.py --check         # only checks camera and screen, records nothing
 
 Phases (protocol of RULE-T2.md): 16 calibration targets (4x4), then 9 check targets (3x3) per phase, 3 s each:
-still, back, left, closer, down (as the 2026-11-07 sessions), far and near (calibration distance +-15 cm),
-turn (head turned about 15 deg to the right), still_end (calibration position again, for drift).
+still, back, left, closer, down (as the 2026-11-07 sessions), far and near (about 15 cm
+farther / nearer, by eye), turn (nose on the right screen edge), still_end (calibration position again, for drift).
 Output: <out>/<person>_<config>_<date-time>/ with frames/NNNNNN.jpg, log.jsonl (one line per frame), session.json,
 and a .zip of the folder to send back. Space continues at each pause, Esc aborts (only at the pauses).
 """
-import argparse, json, math, platform, shutil, sys, time
+import argparse, json, platform, shutil, sys, time
 from datetime import datetime
 from pathlib import Path
 
@@ -23,12 +23,10 @@ except ImportError:
 
 VERSION = "2026-12-14"
 TARGET_S = 3.0
-SHIFT_CM = 15          # far / near: calibration distance +- this
-TURN_DEG = 15          # turn: head yaw to the right
 CONFIGS = {"1": "laptop", "2": "external", "3": "far65", "4": "other"}
 CONFIG_TEXT = {"laptop": "portatile, camera del portatile (in asse con lo schermo)",
                "external": "monitor esterno, camera fuori asse (es. camera del portatile accanto al monitor)",
-               "far65": "distanza 65-70 cm dallo schermo",
+               "far65": "lontano dallo schermo, circa un braccio teso (65-70 cm)",
                "other": "altro (descrivilo nella nota)"}
 
 ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -127,17 +125,10 @@ def ask(question, check=lambda s: bool(s), default=None):
         print("  valore non valido, riprova")
 
 
-def isNumber(lo, hi):
-    def check(s):
-        try:
-            return lo <= float(s.replace(",", ".")) <= hi
-        except ValueError:
-            return False
-    return check
 
 
 if args.test:
-    meta = {"person": "TEST", "config": "laptop", "distance_cm": 50.0, "screen_width_cm": 30.0, "note": "test"}
+    meta = {"person": "TEST", "config": "laptop", "note": "test"}
 else:
     print("\nRegistrazione di una sessione di calibrazione dello sguardo (circa 10 minuti).")
     print("Vengono salvate immagini del tuo volto dalla webcam, usate solo per valutare i modelli di stima dello sguardo.")
@@ -148,47 +139,33 @@ else:
     for k, v in CONFIGS.items():
         print(f"  {k}) {CONFIG_TEXT[v]}")
     meta["config"] = CONFIGS[ask("Numero", lambda s: s in CONFIGS)]
-    meta["distance_cm"] = float(ask("Distanza misurata occhi-schermo in cm (dall'angolo esterno dell'occhio al vetro)",
-                                    isNumber(25, 120)).replace(",", "."))
-    meta["screen_width_cm"] = float(ask("Larghezza dell'area visibile dello schermo in cm (solo la parte che si accende)",
-                                        isNumber(15, 120)).replace(",", "."))
     meta["camera_position"] = ask("Dove sta la camera (es. sopra al centro, sopra il bordo sinistro, 20 cm a destra)")
     meta["note"] = ask("Note (luce, occhiali, altro; invio per nessuna)", lambda s: True, "-")
 
-d0, pxPerCm = meta["distance_cm"], W / meta["screen_width_cm"]
 stamp = datetime.now().strftime("%Y%m%d-%H%M")
 out = Path(args.out) / f"{meta['person']}_{meta['config']}_{stamp}"
 (out / "frames").mkdir(parents=True, exist_ok=True)
 
 calib = [(W * (i + 0.5) / 4, H * (j + 0.5) / 4) for j in range(4) for i in range(4)]
 valid = [(W * (i + 1) / 4, H * (j + 1) / 4) for j in range(3) for i in range(3)]
-# turn: the nose points at a mark TURN_DEG to the right of the screen centre, at the calibration distance
-turnX = W / 2 + math.tan(math.radians(TURN_DEG)) * d0 * pxPerCm
-turnOnScreen = turnX <= W - 20
-turnCm = math.tan(math.radians(TURN_DEG)) * d0
-PHASES = [
-    ("calib", calib, None, ["Siediti come starai per tutta la sessione, alla distanza misurata.",
-                            "Guarda il centro del mirino, testa ferma."]),
-    ("still", valid, None, ["Verifica: stessa posizione, non muoverti."]),
-    ("back", valid, None, ["Spostati INDIETRO di circa 15 cm (schiena allo schienale)."]),
-    ("left", valid, None, ["Torna normale, poi sposta la testa a SINISTRA di circa 10 cm."]),
-    ("closer", valid, None, ["Torna al centro e AVVICINATI di circa 10 cm."]),
-    ("down", valid, None, ["Torna normale, poi scivola un po' GIU' con la testa (circa 8 cm)."]),
-    ("far", valid, d0 + SHIFT_CM, [f"Torna al centro e ALLONTANATI: occhi a {d0 + SHIFT_CM:.0f} cm dallo schermo (misura col metro).",
-                                   "La stima qui sotto aiuta, ma vale il metro."]),
-    ("near", valid, d0 - SHIFT_CM, [f"AVVICINATI: occhi a {d0 - SHIFT_CM:.0f} cm dallo schermo (misura col metro).",
-                                    "La stima qui sotto aiuta, ma vale il metro."]),
-    ("turn", valid, None, [f"Torna alla distanza di calibrazione ({d0:.0f} cm). GIRA LA TESTA a destra di circa {TURN_DEG} gradi:",
-                           "il naso punta al segno rosso." if turnOnScreen else
-                           f"il naso punta a un segno attaccato {turnCm:.0f} cm a destra del centro dello schermo.",
-                           "Tieni la testa cosi' e guarda i punti muovendo solo gli occhi."]),
-    ("still_end", valid, None, [f"Ultima fase: torna esattamente come in calibrazione ({d0:.0f} cm), testa dritta."]),
+TURN_X = W - 30        # turn: the nose points at the right edge of the screen
+PHASES = [   # distances are estimated by eye: the real ones are measured afterwards from the head pose in the frames
+    ("calib", calib, ["Siediti come starai per tutta la sessione.", "Guarda il centro del mirino, testa ferma."]),
+    ("still", valid, ["Verifica: stessa posizione, non muoverti."]),
+    ("back", valid, ["Spostati INDIETRO di circa 15 cm (schiena allo schienale)."]),
+    ("left", valid, ["Torna normale, poi sposta la testa a SINISTRA di circa 10 cm."]),
+    ("closer", valid, ["Torna al centro e AVVICINATI di circa 10 cm."]),
+    ("down", valid, ["Torna normale, poi scivola un po' GIU' con la testa (circa 8 cm)."]),
+    ("far", valid, ["Torna al centro e ALLONTANATI dallo schermo di circa 15 cm (una spanna) rispetto alla calibrazione."]),
+    ("near", valid, ["Ora AVVICINATI di circa 15 cm (una spanna) rispetto alla calibrazione."]),
+    ("turn", valid, ["Torna come in calibrazione e GIRA LA TESTA a destra finche' il naso punta al segno rosso.",
+                     "Tieni la testa cosi' e guarda i punti muovendo solo gli occhi."]),
+    ("still_end", valid, ["Ultima fase: torna esattamente come in calibrazione, testa dritta."]),
 ]
-meta.update({"version": VERSION, "date": stamp, "w": W, "h": H, "px_per_cm": pxPerCm, "camera": args.camera,
+meta.update({"version": VERSION, "date": stamp, "w": W, "h": H, "camera": args.camera,
              "camera_size": [camW, camH], "platform": platform.platform(), "python": platform.python_version(),
              "opencv": cv2.__version__, "calib": calib, "valid": valid, "phases": [p[0] for p in PHASES],
-             "phase_distance_cm": {p[0]: p[2] or d0 for p in PHASES if p[0] not in ("back", "closer")},
-             "turn_deg": TURN_DEG, "turn_mark_px": turnX if turnOnScreen else None, "face_width_px": {}})
+             "turn_mark_px": TURN_X, "face_width_px": {}})
 log = open(out / "log.jsonl", "w"); n = 0
 
 
@@ -203,8 +180,8 @@ def show(img):
     return -1 if args.test else cv2.waitKey(1)
 
 
-def pause(phase, lines, want):
-    """Camera preview and instruction until Space; the face width of the last frames is kept as a distance guide."""
+def pause(phase, lines):
+    """Camera preview and instruction until Space; the median face width of the last frames is logged."""
     widths, t0 = [], time.monotonic()
     while True:
         ok, frame = read()
@@ -215,19 +192,11 @@ def pause(phase, lines, want):
         for i, s in enumerate(lines):
             text(img, s, H // 2 + 40 * i)
         y = H // 2 + 40 * len(lines) + 30
-        w0 = meta["face_width_px"].get("calib")
         seen = [w for w in widths if w]
-        if want and w0 and seen:
-            est = d0 * w0 / np.median(seen)
-            good = abs(est - want) <= 3
-            text(img, f"distanza stimata {est:.0f} cm (obiettivo {want:.0f})", y, 0.8, (60, 150, 60) if good else (40, 40, 200))
-            y += 40
-        elif want:
-            text(img, "stima non disponibile: misura col metro", y, 0.8); y += 40
         if faces is not None and not seen:
             text(img, "volto non visibile: mettiti davanti alla camera", y, 0.8, (40, 40, 200)); y += 40
-        if phase == "turn" and turnOnScreen:
-            cv2.circle(img, (int(turnX), H // 2 - 120), 18, (40, 40, 220), -1)
+        if phase == "turn":
+            cv2.circle(img, (TURN_X, H // 2 - 120), 18, (40, 40, 220), -1)
         text(img, "Premi SPAZIO quando sei in posizione (Esc annulla)", y + 10, 0.7)
         key = show(img)
         if key == 27:
@@ -245,14 +214,14 @@ def draw(target, t, label, phase):
     cv2.circle(img, (x, y), max(r, 6), color, 3); cv2.line(img, (x - 28, y), (x + 28, y), color, 2); cv2.line(img, (x, y - 28), (x, y + 28), color, 2)
     cv2.circle(img, (x, y), 7, (247, 247, 247), -1); cv2.circle(img, (x, y), 4, (20, 20, 20), -1)
     cv2.putText(img, str(3 - int(t * 3 / TARGET_S)), (x + 30, y - 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (110, 102, 91), 2)
-    if phase == "turn" and turnOnScreen:
-        cv2.circle(img, (int(turnX), H // 2), 6, (40, 40, 220), -1)
+    if phase == "turn":
+        cv2.circle(img, (TURN_X, H // 2), 6, (40, 40, 220), -1)
     text(img, label, H - 30, 0.7)
     return img
 
 
-for phase, targets, want, instruction in PHASES:
-    pause(phase, instruction + ["Durante i punti muovi solo gli occhi."], want)
+for phase, targets, instruction in PHASES:
+    pause(phase, instruction + ["Durante i punti muovi solo gli occhi."])
     for k, target in enumerate(targets):
         start = time.monotonic()
         while (t := time.monotonic() - start) < TARGET_S:
