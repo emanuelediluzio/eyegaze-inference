@@ -1,10 +1,13 @@
+# /// script
+# requires-python = ">=3.10,<3.14"
+# dependencies = ["opencv-python==4.14.0.94", "numpy>=1.24,<3"]
+# ///
 """Record a gaze calibration session: fullscreen targets + webcam frames with timestamps (macOS, Windows, Linux).
 
-One file, needs only Python 3.8+, opencv-python and numpy:
+One file; with uv (https://docs.astral.sh/uv/) nothing else is needed, uv fetches Python and the packages above:
 
-    pip install opencv-python numpy
-    python record_session.py                 # asks a few questions, then records (about 10 minutes)
-    python record_session.py --check         # only checks camera and screen, records nothing
+    uv run record_session.py --check         # checks camera and screen, records nothing
+    uv run record_session.py                 # asks a few questions, then records (about 10 minutes)
 
 Phases (protocol of RULE-T2.md): 16 calibration targets (4x4), then 9 check targets (3x3) per phase, 3 s each:
 still, back, left, closer, down (as the 2026-11-07 sessions), far and near (about 15 cm
@@ -12,14 +15,14 @@ farther / nearer, by eye), turn (nose on the right screen edge), still_end (cali
 Output: <out>/<person>_<config>_<date-time>/ with frames/NNNNNN.jpg, log.jsonl (one line per frame), session.json,
 and a .zip of the folder to send back. Space continues at each pause, Esc aborts (only at the pauses).
 """
-import argparse, json, platform, shutil, sys, time
+import argparse, json, platform, queue, shutil, sys, threading, time
 from datetime import datetime
 from pathlib import Path
 
 try:
     import cv2, numpy as np
 except ImportError:
-    sys.exit("Mancano dei pacchetti: esegui  python -m pip install opencv-python numpy  e riprova.")
+    sys.exit("Mancano dei pacchetti: avvialo con  uv run record_session.py  (oppure pip install opencv-python numpy).")
 
 VERSION = "2026-12-14"
 TARGET_S = 3.0
@@ -35,9 +38,11 @@ ap.add_argument("--camera", default="0", help="camera index (default 0), or a vi
 ap.add_argument("--screen", help="screen size WxH in px, if the fullscreen window is measured wrong")
 ap.add_argument("--check", action="store_true", help="check camera and screen only")
 ap.add_argument("--test", action="store_true", help=argparse.SUPPRESS)   # no window, no questions, short targets
+ap.add_argument("--auto", action="store_true", help=argparse.SUPPRESS)   # real window and camera, no questions, no keys
 args = ap.parse_args()
-if args.test:
-    TARGET_S = 0.3
+auto = args.test or args.auto
+if args.test or args.auto:
+    TARGET_S = 0.3 if args.test else 1.0
 
 
 def openCamera(spec):
@@ -69,6 +74,29 @@ for _ in range(30):
     cam.grab()
 camH, camW = frame.shape[:2]
 
+# the system's screen size. Windows: physical px, and the process is made DPI aware so that the window uses them too
+# (otherwise a scaled display shows a blurred, stretched window). macOS: the main display in points from
+# system_profiler (tkinter there kills the process when OpenCV has a window, and OpenCV 4.14 measures only the
+# image). Linux: tkinter.
+osW = osH = None
+try:
+    if platform.system() == "Darwin":
+        import subprocess
+        info = json.loads(subprocess.run(["system_profiler", "-json", "SPDisplaysDataType"], capture_output=True,
+                                         text=True, timeout=20).stdout)
+        for screen in (s for g in info["SPDisplaysDataType"] for s in g.get("spdisplays_ndrvs", [])):
+            if screen.get("spdisplays_main") == "spdisplays_yes":
+                osW, osH = map(int, screen["_spdisplays_resolution"].split("@")[0].split("x"))
+    elif platform.system() == "Windows":
+        import ctypes
+        ctypes.windll.user32.SetProcessDPIAware()
+        osW, osH = ctypes.windll.user32.GetSystemMetrics(0), ctypes.windll.user32.GetSystemMetrics(1)
+    elif platform.system() == "Linux":
+        import tkinter
+        root = tkinter.Tk(); osW, osH = root.winfo_screenwidth(), root.winfo_screenheight(); root.destroy()
+except Exception:
+    pass
+
 # fullscreen window, measured once the transition is over (it takes a moment on macOS); --screen wins
 if not args.test:
     cv2.namedWindow("cal", cv2.WINDOW_NORMAL)
@@ -77,16 +105,14 @@ W = H = 0
 for _ in range(0 if args.test else 40):
     cv2.imshow("cal", np.full((10, 10, 3), 247, np.uint8)); cv2.waitKey(100)
     _, _, W, H = cv2.getWindowImageRect("cal")
-    if W >= 800:
+    if W >= 800 or (osW and _ >= 10):  # with the system's size, only wait for the transition
         break
+if osW:
+    W, H = osW, osH
 if args.screen:
     W, H = map(int, args.screen.lower().split("x"))
 if W < 800:
-    try:
-        import tkinter
-        root = tkinter.Tk(); W, H = root.winfo_screenwidth(), root.winfo_screenheight(); root.destroy()
-    except Exception:
-        W, H = 1440, 900
+    W, H = 1440, 900
 # Haar face finder, only a guide for the distance (not a measurement); OpenCV 5 no longer ships it, then no guide
 faces = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml") if hasattr(cv2, "CascadeClassifier") else None
 
@@ -100,20 +126,46 @@ def faceWidth(img):
     return max(f[2] for f in found) if len(found) else None
 
 
+def corners(img):
+    """A numbered mark in each corner: all four must be visible, or the window is scaled or cut."""
+    for i, (x, y) in enumerate([(0, 0), (W - 1, 0), (W - 1, H - 1), (0, H - 1)]):
+        dx, dy = (1 if x == 0 else -1), (1 if y == 0 else -1)
+        cv2.line(img, (x, y), (x + dx * 80, y), (40, 40, 220), 8); cv2.line(img, (x, y), (x, y + dy * 80), (40, 40, 220), 8)
+        cv2.putText(img, str(i + 1), (x + dx * 40 - 10, y + dy * 60 + 10), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (40, 40, 220), 3)
+
+
 if args.check:
-    t0, n, fw = time.monotonic(), 0, []
-    while time.monotonic() - t0 < 5:
+    t0, n, fw, answer = time.monotonic(), 0, [], None
+    while answer is None:
         ok, frame = read()
         if ok:
             n += 1; fw.append(faceWidth(frame))
-            img = np.full((H, W, 3), 247, np.uint8)
+        img = np.full((H, W, 3), 247, np.uint8)
+        if ok:
             img[60:60 + 240, (W - 320) // 2:(W + 320) // 2] = cv2.resize(cv2.flip(frame, 1), (320, 240))
-            cv2.imshow("cal", img); cv2.waitKey(1)
-    cv2.destroyAllWindows(); cam.release()
+        corners(img)
+        for i, line in enumerate(["Vedi tutti e 4 i segni rossi numerati agli angoli dello schermo, interi?",
+                                  "Premi S se si', N se ne manca qualcuno o e' tagliato."]):
+            size = cv2.getTextSize(line, cv2.FONT_HERSHEY_SIMPLEX, 0.9, 2)[0]
+            cv2.putText(img, line, ((W - size[0]) // 2, H // 2 + 40 * i), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (40, 40, 40), 2)
+        key = -1 if args.test else cv2.waitKey(1)
+        if not args.test:
+            cv2.imshow("cal", img)
+        if time.monotonic() - t0 >= 5:          # at least 5 s, to measure the frame rate
+            if key in (ord("s"), ord("S")): answer = "yes"
+            if key in (ord("n"), ord("N")): answer = "no"
+            if auto: answer = "auto"
+    elapsed = time.monotonic() - t0
+    args.test or cv2.destroyAllWindows(); cam.release()
     found = sum(w is not None for w in fw)
-    print(f"camera {args.camera}: {camW}x{camH}, {n / 5:.0f} fps | schermo {W}x{H} | "
-          + (f"volto trovato in {found}/{n} frame" if faces else "controllo del volto non disponibile con OpenCV 5"))
-    print("OK" if n >= 50 and (faces is None or found >= n * 0.8) else "Controlla: servono almeno 10 fps e il volto ben visibile.")
+    print(f"camera {args.camera}: {camW}x{camH}, {n / elapsed:.0f} fps | finestra {W}x{H}, sistema {osW}x{osH} | "
+          + (f"volto trovato in {found}/{n} frame" if faces else "controllo del volto non disponibile (OpenCV 5)")
+          + f" | angoli visti: {answer}")
+    good = n / elapsed >= 10 and (faces is None or found >= n * 0.8) and answer != "no"
+    print("OK" if good else "Controlla: servono almeno 10 fps, il volto ben visibile e tutti e 4 gli angoli.")
+    if answer == "no":
+        print("Per gli angoli: riprova con  --screen LARGHEZZAxALTEZZA  (la risoluzione dello schermo"
+              + (f", qui {osW}x{osH}" if osW else "") + ") o con la scalatura dello schermo al 100%, e ripeti --check.")
     sys.exit()
 
 
@@ -127,8 +179,8 @@ def ask(question, check=lambda s: bool(s), default=None):
 
 
 
-if args.test:
-    meta = {"person": "TEST", "config": "laptop", "note": "test"}
+if auto:
+    meta = {"person": "TEST", "config": "other", "note": "test" if args.test else "auto"}
 else:
     print("\nRegistrazione di una sessione di calibrazione dello sguardo (circa 10 minuti).")
     print("Vengono salvate immagini del tuo volto dalla webcam, usate solo per valutare i modelli di stima dello sguardo.")
@@ -167,6 +219,17 @@ meta.update({"version": VERSION, "date": stamp, "w": W, "h": H, "camera": args.c
              "opencv": cv2.__version__, "calib": calib, "valid": valid, "phases": [p[0] for p in PHASES],
              "turn_mark_px": TURN_X, "face_width_px": {}})
 log = open(out / "log.jsonl", "w"); n = 0
+# frames are encoded in the loop and written by a thread, so a slow disk does not lower the frame rate
+# (the queue holds about a minute of frames; when full, the loop waits and the frame-rate warning shows it)
+pending = queue.Queue(maxsize=2000)
+
+
+def writer():
+    while (item := pending.get()) is not None:
+        (out / "frames" / item[0]).write_bytes(item[1])
+
+
+writing = threading.Thread(target=writer, daemon=True); writing.start()
 
 
 def text(img, s, y, scale=0.9, color=(40, 40, 40)):
@@ -201,8 +264,9 @@ def pause(phase, lines):
         key = show(img)
         if key == 27:
             log.close(); cam.release(); args.test or cv2.destroyAllWindows()
+            pending.put(None); writing.join()
             sys.exit(f"Annullato: la sessione incompleta resta in {out}")
-        if key == 32 or (args.test and time.monotonic() - t0 > 0.5):
+        if key == 32 or (auto and time.monotonic() - t0 > (0.5 if args.test else 2)):
             meta["face_width_px"][phase] = float(np.median(seen)) if seen else None
             return
 
@@ -228,10 +292,12 @@ for phase, targets, instruction in PHASES:
             ok, frame = read()
             show(draw(target, t, f"{phase} {k + 1}/{len(targets)} - guarda il centro del mirino", phase))   # Esc only at the pauses
             if ok:
-                cv2.imwrite(str(out / "frames" / f"{n:06d}.jpg"), frame, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                pending.put((f"{n:06d}.jpg", cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 92])[1].tobytes()))
                 log.write(json.dumps({"i": n, "t": t, "phase": phase, "k": k, "x": target[0], "y": target[1],
                                       "mono": time.monotonic()}) + "\n"); n += 1
 log.close(); cam.release(); args.test or cv2.destroyAllWindows()
+print("salvataggio dei frame...", flush=True)
+pending.put(None); writing.join()
 meta["frames"] = n
 (out / "session.json").write_text(json.dumps(meta, indent=1))
 archive = shutil.make_archive(str(out), "zip", out.parent, out.name)

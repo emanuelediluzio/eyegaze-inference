@@ -1,20 +1,40 @@
 # Recording gaze sessions
 
-`record_session.py` records one gaze calibration session: fullscreen targets plus webcam frames with timestamps. It is one file and needs only Python 3.8+, `opencv-python` and `numpy`. It runs on macOS, Windows and Linux. The protocol and the use of the sessions are in `../distill-research/RULE-T2.md`.
+`record_session.py` records one gaze calibration session: fullscreen targets plus webcam frames with timestamps. It is one file and runs on macOS, Windows and Linux. Its dependencies (opencv-python 4.14, numpy) are declared at the top of the file (PEP 723), so `uv` installs Python and them on its own: nothing else is needed. The protocol and the use of the sessions are in `../distill-research/RULE-T2.md`.
 
 ## Install and check (2 minutes)
 
-```
-python -m pip install opencv-python numpy
-python record_session.py --check
-```
+1. Install uv, once. On Windows, in PowerShell:
 
-`--check` opens the camera and the fullscreen window for 5 seconds and records nothing. It prints the camera's frame rate and the screen size, and, with OpenCV 4, whether the face is found. It should end with `OK`.
+   ```
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+   On macOS or Linux, in a terminal:
+
+   ```
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+   Then open a new terminal.
+2. In the folder that holds `record_session.py`, run:
+
+   ```
+   uv run record_session.py --check
+   ```
+
+   The first run downloads Python and OpenCV, which takes about a minute.
+
+**What `--check` does.** It records nothing. It opens the camera and the fullscreen window, with a red numbered mark in each corner of the screen.
+
+- After 5 seconds, press **S** if all four marks are visible and whole, or **N** if one is missing or cut.
+- It prints the camera's frame rate, the resolution read from the window and from the system, whether the face is found, and the answer.
+- It must end with `OK`.
 
 | If | Do this |
 |---|---|
-| The wrong camera opens | Use `--camera 1` (or 2) |
-| The screen size is wrong (for example on Windows with display scaling) | Pass it, for example `--screen 1920x1080` |
+| A corner mark is missing or cut (for example on Windows with display scaling) | Pass the screen resolution, for example `--screen 1920x1080`, or set the display scaling to 100%; then run `--check` again |
+| The wrong camera opens (the preview shows another view) | Use `--camera 1` (or 2) |
 | macOS refuses the camera | Allow the terminal under System Settings > Privacy & Security > Camera |
 
 ## What is needed
@@ -47,7 +67,7 @@ No tape measure is needed. The movements are estimated by eye. The real distance
 ## Running
 
 ```
-python record_session.py
+uv run record_session.py
 ```
 
 1. Answer the questions: consent, a person code such as P03 (no names), the configuration, where the camera is, and notes.
@@ -66,11 +86,22 @@ Each session is written to `gaze_sessions/<person>_<config>_<date-time>/`. It ho
 - `log.jsonl`: one line per frame, with time, phase, target and target position in px;
 - `session.json`: the answers, the screen size, the camera, platform and OpenCV version, and the face width per phase.
 
-The files contain images of the face. They go only to the Mac mini, like the other data.
+**Where the sessions go.** The files contain images of the face.
 
-## Tested
+- The zip is handed to Emanuele, who copies it to the Mac mini HARD DISK in `/Volumes/HARD DISK/gaze_sessions_t2/`. The sessions stay only there.
+- The local `gaze_sessions/` folder is deleted once the zip is on the mini.
+- Sessions never go into git, in this repository or any other; `.gitignore` excludes `gaze_sessions/` and `*.zip`.
 
-- `--test`: a video file as the camera, no window, short targets.
-  - macOS, OpenCV 5.1.0, Python 3.15.
-  - Linux (Ubuntu, x86_64), OpenCV 5.1.0 and 4.14.0, Python 3.14.
-- Not yet run: the fullscreen window and a real camera, which need a real session. Windows has not been run at all; its camera uses the DirectShow backend.
+## Tested (2026-12-14)
+
+- **`--test`** (a video file as the camera, no window, short targets):
+  - macOS with `uv run`: OpenCV 4.14, Python 3.11;
+  - macOS with pip: OpenCV 5.1, Python 3.15;
+  - Linux (Ubuntu, x86_64): OpenCV 5.1 and 4.14.
+- **Mac mini, real USB webcam (`--camera 1`) and 1920×1080 display, with `uv run`:**
+  - `--check` read 1920×1080 from both the window and the system, at 29–30 fps;
+  - a full session with automatic advance and 1 s targets: all 10 phases at about 30 fps.
+
+  Nobody sat in front of the camera, so the face check and the keys (S, Space) were not exercised, and the corner marks were not looked at.
+- **Windows: not run yet.** The camera uses DirectShow, and the screen size comes from the system in physical px, with the process made DPI aware.
+- **On a busy disk.** Writing frames directly to the mini's busy HARD DISK took seconds per frame. Frames are now written by a separate thread, and the recording keeps its frame rate.

@@ -508,7 +508,7 @@ Not checked: whether a calibration that uses the head position would remove the 
 
 ## R2: ETH-XGaze (downloaded 2026-12-11)
 
-With a new rule, committed before use.
+The rule is `RULE-T2.md` (2026-12-14): a teacher T2 fine-tuned with ETH-XGaze and a box scale jitter, judged also on 8 new recorded sessions of 2 people (plus colleagues) and on a distance-sensitivity criterion. The sessions are recorded with `../sessions/record_session.py` before ETH-XGaze is opened.
 
 - The 224 version gives normalized face patches. The tracking landmarks run on each patch and Iride's box is cut from it.
 - The official test people are the external test.
