@@ -1,7 +1,8 @@
 """The R1 test (RULE-R1.md): calibrated angular error on MPIIFaceGaze p10-p14 and the RT-GENE test people, with true
 labels, the same frames for every model.
 
-    python test_eval.py frames  N2UCORE_DIR OUT_DIR --mpii MPII_DIR --rtgene RTGENE_EXTRACTED --people s003,...
+    python test_eval.py frames  N2UCORE_DIR OUT_DIR --mpii MPII_DIR --rtgene RTGENE_EXTRACTED --people s003,... \
+                                [--eth ETH_SHARDS]
     python test_eval.py predict N2UCORE_DIR OUT_DIR --model NAME=PATH [--device auto]
     python test_eval.py report  OUT_DIR --models teacher,v3,r1 [--base v3 --new r1]
     python test_eval.py axes    N2UCORE_DIR SHARD_DIR RTGENE_EXTRACTED --model PATH --people s000,s010
@@ -16,6 +17,9 @@ frames   chooses the test frames from the file lists and labels only, then finds
              at most 1,000, evenly spaced. label_combined.txt gives the head pose and the gaze relative to the head,
              [right, up] in radians; the label is the camera-frame gaze (r1stats.cameraGaze), the head pose is
              kept in degrees, [right, up], for the bands.
+           ETH-XGaze (T2, RULE-T2.md): the test people of ETH_SHARDS/split.json, their crops of the first 600 drawn
+             frames (rank < 600; eth_xgaze.py already cut them and counted the drops), written as PNG to
+             OUT_DIR/eth/ with the whole image as the box; head pose from FaceLandmarker in degrees.
 predict  runs one model on the face box of every valid frame through GazeDinoEngine._predictCrop, the engine's own
          preprocessing and model (.pt, .joblib or .mlpackage). OUT_DIR/pred_NAME.npz.
 report   scores every model on the frames valid for all of them (r1stats.py): per person, the mean over 20 draws of
@@ -83,6 +87,20 @@ def rtgeneFrames(root, people):
             yield "rtgene", person, sid, image, label, np.degrees(head)
 
 
+def ethFrames(shards, folder):
+    import json
+
+    folder.mkdir(parents=True, exist_ok=True)
+    for person in json.loads((Path(shards) / "split.json").read_text())["test"]:
+        z = np.load(Path(shards) / f"{person}.npz")
+        for i in np.flatnonzero(z["rank"] < 600):
+            image = folder / f"{person}_{int(z['rank'][i]):04d}.png"
+            if not image.exists():
+                image.write_bytes(cv2.imencode(".png", cv2.imdecode(z["jpeg"][z["offsets"][i]:z["offsets"][i + 1]],
+                                                                   cv2.IMREAD_COLOR))[1].tobytes())
+            yield "eth", person, person, image, z["gaze"][i], (z["yaw"][i], z["pitch"][i])
+
+
 def frames(args):
     sys.path.insert(0, args.n2ucore)
     from N2uCore.inference.gazedinoengine import GazeDinoEngine
@@ -93,13 +111,17 @@ def frames(args):
     rows = {k: [] for k in ("dataset", "person", "session", "image", "label", "head", "box", "face_size", "status")}
     sources = list(mpiiFrames(args.mpii)) if args.mpii else []
     sources += list(rtgeneFrames(args.rtgene, args.people.split(","))) if args.rtgene else []
+    sources += list(ethFrames(args.eth, Path(args.out) / "eth")) if args.eth else []
     for dataset, person, session, image, label, head in sources:
         rgb = cv2.cvtColor(cv2.imread(str(image)), cv2.COLOR_BGR2RGB)
         height, width = rgb.shape[:2]
-        mesh = landmarks(rgb)
-        box, atEdge = engine._faceBox(mesh, width, height) if mesh.any() else (None, False)
-        status = ("no_face" if box is None else "edge" if atEdge else
-                  "closed" if engine._eyeOpening(mesh, width, height) < engine.BLINK_EAR else "ok")
+        if dataset == "eth":                   # already Iride's crop (eth_xgaze.py): the box is the whole image
+            box, status = (0, 0, width, height), "ok"
+        else:
+            mesh = landmarks(rgb)
+            box, atEdge = engine._faceBox(mesh, width, height) if mesh.any() else (None, False)
+            status = ("no_face" if box is None else "edge" if atEdge else
+                      "closed" if engine._eyeOpening(mesh, width, height) < engine.BLINK_EAR else "ok")
         box = box or (0, 0, 0, 0)
         for k, v in [("dataset", dataset), ("person", person), ("session", session), ("image", str(image)),
                      ("label", label), ("head", head), ("box", box), ("status", status),
@@ -174,21 +196,26 @@ def report(args):
         print("  mean           " + "  ".join(f"{np.mean([errors[n][k] for k in people]):>20.2f}" for n in names))
     if args.base and args.new:
         print(f"\n== {args.new} - {args.base}, mean over people [95% bootstrap over people]")
-        for title, keep in [("all", lambda k: True), ("mpii", lambda k: k[0] == "mpii"), ("rtgene", lambda k: k[0] == "rtgene")]:
+        for title, keep in [("all", lambda k: True)] + [(d, lambda k, d=d: k[0] == d) for d in np.unique(data["dataset"])]:
             a = {k: v for k, v in errors[args.new].items() if keep(k)}
             b = {k: v for k, v in errors[args.base].items() if keep(k)}
             mean, lo, hi = s.pairedDifference(a, b)
             print(f"  {title:<7} {mean:+.2f} [{lo:+.2f}, {hi:+.2f}]  ({len(a)} people)")
-    r = valid & (data["dataset"] == "rtgene")
+    for dataset in ("rtgene", "eth"):
+        bandReport(data, valid, frameErr, names, dataset)
+
+
+def bandReport(data, valid, frameErr, names, dataset):
+    r = valid & (data["dataset"] == dataset)
     if r.any():
         people = data["person"][r]
         for title, values, edges, absolute in [("|head yaw|", data["head"][r][:, 0], s.YAW_BANDS, True),
                                                ("head pitch", data["head"][r][:, 1], s.PITCH_BANDS, False),
                                                ("face size", data["face_size"][r], s.SIZE_BANDS, False)]:
-            print(f"\n== rtgene per {title} band: mean over people (people with >= {s.BAND_MIN} frames in the band)")
+            print(f"\n== {dataset} per {title} band: mean over people (people with >= {s.BAND_MIN} frames in the band)")
             for n in names:
                 # each frame's calibrated error, from the person's draws
-                e = np.concatenate([frameErr[n][("rtgene", p)] for p in np.unique(people)])
+                e = np.concatenate([frameErr[n][(dataset, p)] for p in np.unique(people)])
                 order = np.concatenate([np.flatnonzero(people == p) for p in np.unique(people)])
                 byFrame = np.empty(len(people))
                 byFrame[order] = e
@@ -229,6 +256,7 @@ def main():
     ap.add_argument("--mpii")
     ap.add_argument("--rtgene")
     ap.add_argument("--people")
+    ap.add_argument("--eth")
     ap.add_argument("--model")
     ap.add_argument("--models")
     ap.add_argument("--device", default="auto")

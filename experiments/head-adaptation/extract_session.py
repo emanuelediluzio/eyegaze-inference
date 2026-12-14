@@ -2,7 +2,7 @@
 
     python extract_session.py N2UCORE_DIR CHECKPOINT SESSION_DIR [--stride 2] [--student CKPT | --coreml PKG] [--out NAME.npz]
 
-SESSION_DIR has frames/NNNNNN.jpg, log.jsonl (frame time, phase, target) and screen.json. Every --stride-th frame
+SESSION_DIR has frames/NNNNNN.jpg, log.jsonl (frame time, phase, target) and screen.json or session.json. Every --stride-th frame
 (2: about 15 FPS, as Iride live) goes through N2uCore's GazeDinoEngine (landmarks as the tracking node gives them,
 face crop, GazeDINO, smoothing, iris), so the angles are the ones the screen calibration gets. Hooks on the head read, for the same frame, the DINOv2
 CLS token (768), the input of the last head layer (128) and the unsmoothed angles. Frames where the model did not
@@ -105,7 +105,8 @@ def main():
         rows["h128"].append(seen.get("h128", np.full(128, np.nan, np.float32)))
         if n % 500 == 0:
             print(session.name, n, len(log), flush=True)
-    screen = json.loads((session / "screen.json").read_text())
+    # record.py wrote screen.json; record_session.py (RULE-T2) writes session.json, with the same w and h
+    screen = json.loads((session / ("screen.json" if (session / "screen.json").exists() else "session.json")).read_text())
     np.savez_compressed(session / args.out, **{k: np.asarray(v) for k, v in rows.items()},
                         screen=np.array([screen["w"], screen["h"]]))
     engine.close()

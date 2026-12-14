@@ -513,4 +513,67 @@ The rule is `RULE-T2.md` (2026-12-14): a teacher T2 fine-tuned with ETH-XGaze an
 - The 224 version gives normalized face patches. The tracking landmarks run on each patch and Iride's box is cut from it.
 - The official test people are the external test.
 
+### T2 implementation (written 2026-12-14, before any session or ETH-XGaze file is used)
+
+Code, in the order of `RULE-T2.md`:
+
+| Step | Script | Environment |
+|---|---|---|
+| quality check, split, freeze of the sessions | `sessions_t2.py qc`, `sessions_t2.py freeze` | N2uCore python (`~/repos/n2ucore-gaze/.venv`) |
+| angles of a model on a session | `../head-adaptation/extract_session.py` (now also reads `session.json`) | N2uCore python |
+| session columns, D, ratios, criteria 4 and 5 | `eval_sessions_t2.py` | N2uCore python |
+| one pass over the archive, Iride's crops, person split | `eth_xgaze.py extract`, `eth_xgaze.py split` | N2uCore python plus h5py 3.12.1 (installed `--no-deps`, numpy stays 1.26.4) |
+| label check | `train_t2.py check` | training python, from the eye-gaze training code |
+| training and selection | `train_t2.py train` | training python; the session gate runs in the N2uCore python |
+| final test | `test_eval.py frames --eth`, `predict`, `report` | as R1 and T1 |
+
+**Implementation choices.** The rule leaves these open:
+
+- **ETH-XGaze patches.** Each patch is padded by 64 px of grey before the landmarks, because the normalized face fills the 224 patch and Iride's box would otherwise fall at the image edge. Patches are read as BGR, as ETH-XGaze's own loader does. A person's draw uses seed (42, person number).
+- **Box scale jitter.** The training crops are already cut at 224, so the box change is applied to the crop. It is a zoom about the centre by 1/s, with s log-uniform in [0.80, 1.25], and a shift of up to 5% of the side. Beyond the crop, the edge pixels are repeated. It is applied to every training image, GazeGene included.
+- **Session gate per epoch.** The epoch's weights are saved, and the selection sessions go through `extract_session.py` (every 3rd frame) and `eval_sessions_t2.py` in the N2uCore python, against the teacher's angles of the same frames.
+- **ETH-XGaze in the final test.** The test people's crops of rank < 600 are written as PNG, with the whole image as the box. The engine's `_predictCrop` scores them as it scores the other test frames.
+
+**Tests before use**, on the Mac mini, without the real archive and without new sessions.
+
+**Quality check on sessions 2 and 3.** Both pass:
+
+| | Faces | Frame rate | Calibration distance | Head yaw at calibration |
+|---|---|---|---|---|
+| Session 2 | 100% in every phase | 30 fps | 43.4 cm | 0.8° |
+| Session 3 | 100% in every phase | 30 fps | 46.4 cm | 11.0° |
+
+These are the values of the T1 analysis.
+
+**Checks and freeze on fake qc results.** No frames were involved.
+
+- A move of only 5 cm in "far", a 5° turn, 80% faces and 8 fps all fail, as they should.
+- C at 60 cm against A at 50 cm fails, and at 66 cm it passes.
+- The split is as the rule says:
+  - a second B on the same day is not B′;
+  - a failed C is left out and the C recorded again is used;
+  - another person's session goes to test.
+
+**`eval_sessions_t2.py`.**
+
+- The teacher against itself on sessions 2 and 3 gives ratios of 1.00. Its px are those already reported for T1: cv 91, still 63, back 115, left 136, closer 102, down 180.
+- On a synthetic session where far/near shift the yaw by ±0.02 rad, D is 97 px. About 96 px was expected.
+
+**`eth_xgaze.py` on a fake archive** (`eth_xgaze.py fake`).
+
+- The archive has 20 people with labels, 30 patches each, cut from session 2. It also holds one person without labels in `test/` and a file that is not an h5.
+- With 5 GB free and the 20 GB margin of the rule, the pass stopped before writing anything. With a 1 GB margin for the test:
+  - 20 people extracted, 600 of 600 patches kept;
+  - the person without labels skipped;
+  - the temporary h5 files deleted;
+  - split 10 / 5 / 5.
+- The label conversion round trip is exact (largest error 1e-7 rad).
+
+**Label check on the fake shards** (labels = the teacher's estimate, turned into ETH-XGaze's convention, plus 2° of noise).
+
+- It passes: correlation +0.98 / +0.54–0.98, slope 0.96–1.02 / 0.55–1.31, median 2.1–2.9°.
+- With the yaw sign flipped it fails on all 5 people.
+
+**Not yet run.** `train_t2.py train` has not run, not even as a short smoke test, because it waits for the Mac mini to be free. Its duration is estimated before the real launch.
+
 GazeCapture is not awaited. If it arrives, it gets its own rule.
