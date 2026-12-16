@@ -1,20 +1,30 @@
 """The recorded sessions of RULE-T2.md: quality check, split and freeze. No model is involved.
 
     python sessions_t2.py qc N2UCORE_DIR SESSION_DIR [SESSION_DIR ...]
+    python sessions_t2.py label N2UCORE_DIR SESSION_DIR [SESSION_DIR ...]
     python sessions_t2.py freeze SESSION_DIR [SESSION_DIR ...] --core P01,P02 --old OLD_DIR,OLD_DIR --out sessions-t2.json
+
+RULE-T2-A1.md (written before any model saw a new session) changes three things, applied here: the far/near check is
+the span between the two (far - near >= 5 cm) instead of 8 cm each from calib; sessions of the web recorder
+(gaze-recorder-web) are admitted; a core person may lack B, C or B'.
 
 qc      for every session (record_session.py: frames/, log.jsonl, session.json; or the 2026-11-07 record.py layout
         with screen.json), on every 3rd settled frame (t >= 0.7 s) of every phase: the share of frames with a face
         (the tracking FaceLandmarker), the frame rate (frames over the targets' recorded time), and the median head
         distance and yaw from the FaceLandmarker matrix (as session_t1.py). Written to SESSION_DIR/qc.json; the
-        checks of RULE-T2.md are printed. Configuration C needs the qc.json of the same person's A, so qc A first
+        checks of RULE-T2.md and RULE-T2-A1.md are printed. Configuration C needs the qc.json of the same person's A, so qc A first
         or run them together.
+label   the head distance (cm) and yaw (deg) of every frame, measured as in qc: SESSION_DIR/labels.jsonl (one line
+        per frame of log.jsonl: i, phase, k, face, distance_cm, yaw_deg) and SESSION_DIR/distances.json (per phase:
+        median distance and yaw, shift from calib). The distance assumes an average face: 10-15% off between people,
+        the shifts within a session are reliable.
 freeze  the split of RULE-T2.md over the sessions that pass the check:
-          core people (--core)  A and the first B: selection; C and a B recorded on a later day than that B: test
+          core people (--core)  A and the first B: selection; C and a B recorded on a later day than that B: test;
+                                the ones missing are listed (RULE-T2-A1.md)
           other people          every passing session: test (a C without an A of the same person counts as other)
           --old                 sessions 2 and 3 of 2026-11-07: selection
         with the sha256 of log.jsonl and session.json (screen.json for the old ones), to commit before ETH-XGaze is
-        opened. A core person missing a session stops the freeze.
+        opened. Each entry also carries the measured median distance per phase and the far-near span.
 """
 import argparse
 import hashlib
@@ -30,8 +40,8 @@ from tracking_landmarks import TrackingLandmarks  # noqa: E402
 
 SETTLED, STRIDE = 0.7, 3
 MIN_FACE, MIN_FPS = 0.90, 10
-MIN_SHIFT_CM, MIN_TURN_DEG, C_OVER_A = 8, 8, 1.25
-CONFIG = {"laptop": "A", "external": "B", "far65": "C", "other": "other"}
+MIN_SPAN_CM, MIN_TURN_DEG, C_OVER_A = 5, 8, 1.25      # span: RULE-T2-A1.md (was 8 cm each way in RULE-T2.md)
+CONFIG = {"laptop": "A", "external": "B", "far65": "C", "other": "other", "phone": "phone", "tablet": "tablet"}   # phone, tablet: web recorder
 
 
 def pose(M):
@@ -77,10 +87,10 @@ def checks(m, phases, aDistance):
     fail += [f"{ph}: {v['fps']:.1f} fps" for ph, v in phases.items() if v["fps"] < MIN_FPS]
     if m.get("config") != "old":
         calib = phases["calib"]
-        for ph, sign in (("far", 1), ("near", -1)):
-            shift = None if phases.get(ph, {}).get("distance_cm") is None else sign * (phases[ph]["distance_cm"] - calib["distance_cm"])
-            if shift is None or shift < MIN_SHIFT_CM:
-                fail.append(f"{ph}: moved {shift if shift is None else round(shift, 1)} cm (needs {MIN_SHIFT_CM})")
+        far, near = (phases.get(ph, {}).get("distance_cm") for ph in ("far", "near"))
+        span = None if far is None or near is None else far - near
+        if span is None or span < MIN_SPAN_CM:
+            fail.append(f"far - near: {span if span is None else round(span, 1)} cm (needs {MIN_SPAN_CM})")
         turn = None if phases.get("turn", {}).get("yaw_deg") is None else abs(phases["turn"]["yaw_deg"] - calib["yaw_deg"])
         if turn is None or turn < MIN_TURN_DEG:
             fail.append(f"turn: {turn if turn is None else round(turn, 1)} deg (needs {MIN_TURN_DEG})")
@@ -117,6 +127,35 @@ def qc(args):
                                                      "c_counts_as_other": m.get("config") == "far65" and not aRuns}, indent=1))
 
 
+def label(args):
+    landmarks = TrackingLandmarks(args.n2ucore, matrices=True)
+    for session in args.sessions:
+        s = Path(session)
+        log = [json.loads(line) for line in open(s / "log.jsonl")]
+        rows = []
+        for r in log:
+            mesh, M = landmarks.detect(cv2.cvtColor(cv2.imread(str(s / "frames" / f"{r['i']:06d}.jpg")), cv2.COLOR_BGR2RGB))
+            yaw, dist = pose(M) if M is not None else (None, None)
+            rows.append({"i": r["i"], "phase": r["phase"], "k": r["k"], "face": bool(mesh.any()),
+                         "distance_cm": None if dist is None else round(float(dist), 2),
+                         "yaw_deg": None if yaw is None else round(float(yaw), 2)})
+        (s / "labels.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        summary = {}
+        for ph in dict.fromkeys(r["phase"] for r in rows):
+            d = [r["distance_cm"] for r in rows if r["phase"] == ph and r["distance_cm"] is not None]
+            y = [r["yaw_deg"] for r in rows if r["phase"] == ph and r["yaw_deg"] is not None]
+            summary[ph] = {"frames": sum(r["phase"] == ph for r in rows), "measured": len(d),
+                           "distance_cm": float(np.median(d)) if d else None, "yaw_deg": float(np.median(y)) if y else None}
+        for v in summary.values():
+            v["shift_from_calib_cm"] = None if v["distance_cm"] is None else round(v["distance_cm"] - summary["calib"]["distance_cm"], 1)
+        (s / "distances.json").write_text(json.dumps(summary, indent=1))
+        print(s.name)
+        for ph, v in summary.items():
+            print(f"  {ph:9s} {v['measured']:5d}/{v['frames']:<5d} {v['distance_cm'] or float('nan'):6.1f} cm "
+                  f"({v['shift_from_calib_cm'] if v['shift_from_calib_cm'] is not None else float('nan'):+5.1f})  yaw {v['yaw_deg'] or float('nan'):6.1f}")
+    landmarks.close()
+
+
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -146,12 +185,18 @@ def freeze(args):
             b2 = next((x for x in mine if x[1] == "B" and b and x[0][:8] > b[0][:8]), None)
             missing = [n for n, x in (("A", a), ("B", b), ("C", c), ("B'", b2)) if x is None]
             if missing:
-                sys.exit(f"{person} has no passing {', '.join(missing)}: record it before freezing")
-            split = {a[2]: ("selection", "A"), b[2]: ("selection", "B"), c[2]: ("test", "C"), b2[2]: ("test", "B'")}
+                print(f"{person}: no passing {', '.join(missing)} (allowed by RULE-T2-A1.md)")
+            split = {x[2]: (part, code) for x, part, code in ((a, "selection", "A"), (b, "selection", "B"),
+                                                              (c, "test", "C"), (b2, "test", "B'")) if x}
+            split.update({s: ("test", c) for _, c, s in mine if s not in split and c not in ("A", "B", "C")})  # phone, tablet, other
         else:
             split = {s: ("test", c) for _, c, s in mine}
         for s, (part, code) in split.items():
+            q = json.loads((Path(s) / "qc.json").read_text())
+            dist = {ph: None if v["distance_cm"] is None else round(v["distance_cm"], 1) for ph, v in q["phases"].items()}
             entries.append({"session": Path(s).name, "person": person, "config": code, "split": part,
+                            "recorder": q["meta"].get("recorder", "python"), "distance_cm": dist,
+                            "far_near_span_cm": round(dist["far"] - dist["near"], 1),
                             "log_sha256": sha(Path(s) / "log.jsonl"), "meta_sha256": sha(Path(s) / "session.json")})
     Path(args.out).write_text(json.dumps(entries, indent=1) + "\n")
     for e in entries:
@@ -165,13 +210,16 @@ def main():
     q = sub.add_parser("qc")
     q.add_argument("n2ucore")
     q.add_argument("sessions", nargs="+")
+    lb = sub.add_parser("label")
+    lb.add_argument("n2ucore")
+    lb.add_argument("sessions", nargs="+")
     f = sub.add_parser("freeze")
     f.add_argument("sessions", nargs="+")
     f.add_argument("--core", required=True)
     f.add_argument("--old", default="")
     f.add_argument("--out", default="sessions-t2.json")
     args = ap.parse_args()
-    qc(args) if args.step == "qc" else freeze(args)
+    {"qc": qc, "label": label, "freeze": freeze}[args.step](args)
 
 
 if __name__ == "__main__":
