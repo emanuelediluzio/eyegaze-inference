@@ -35,8 +35,9 @@ def medians(D, G, C, W, H, ph):
     return out
 
 
-def evaluate(D, ScreenCalibration):
+def evaluate(D, ScreenCalibration, drop_phases=()):
     """{column: px} of one model on one session (D only when the session has far and near)."""
+    drop = set(drop_phases)
     W, H = (int(v) for v in D["screen"])
     G = np.column_stack([D["yaw"], D["pitch"], D["iris"]])
     head = np.column_stack([D["eye_center"] / IMAGE_W, D["eye_span"] / IMAGE_W])
@@ -52,7 +53,7 @@ def evaluate(D, ScreenCalibration):
     C = cal.calibration()
     points = {}
     for ph in dict.fromkeys(D["phase"]):
-        if ph == "calib":
+        if ph == "calib" or ph in drop:
             continue
         points[ph] = medians(D, G, C, W, H, ph)
         res[ph] = float(np.mean([np.linalg.norm(p - s) for p, s in points[ph].values()]))
@@ -105,7 +106,8 @@ def main():
     print(f"{'session':34s}{'model':10s}" + "".join(f"{c:>10s}" for c in ORDER) + "   (px)")
     for e in entries:
         for m, npz in models.items():
-            r = evaluate(dict(np.load(Path(args.root) / e["session"] / npz)), ScreenCalibration)
+            r = evaluate(dict(np.load(Path(args.root) / e["session"] / npz)), ScreenCalibration,
+                         drop_phases=e.get("drop_phases", ()))
             perSession[m][e["session"]] = r
             print(f"{e['session'][:33]:34s}{m:10s}" + "".join(f"{r[c]:10.0f}" if c in r else f"{'-':>10s}" for c in ORDER))
     ratios = aggregate(perSession, people, args.base)

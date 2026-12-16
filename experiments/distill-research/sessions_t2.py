@@ -1,6 +1,6 @@
 """The recorded sessions of RULE-T2.md: quality check, split and freeze. No model is involved.
 
-    python sessions_t2.py qc N2UCORE_DIR SESSION_DIR [SESSION_DIR ...]
+    python sessions_t2.py qc N2UCORE_DIR SESSION_DIR [SESSION_DIR ...] [--drop-phases down]
     python sessions_t2.py label N2UCORE_DIR SESSION_DIR [SESSION_DIR ...]
     python sessions_t2.py freeze SESSION_DIR [SESSION_DIR ...] --core P01,P02 --old OLD_DIR,OLD_DIR --out sessions-t2.json
 
@@ -81,10 +81,14 @@ def measure(session, landmarks):
     return out
 
 
-def checks(m, phases, aDistance):
+def checks(m, phases, aDistance, drop_phases=()):
     """(passed, list of failures) of RULE-T2.md for one session."""
-    fail = [f"{ph}: face {v['face']:.0%}" for ph, v in phases.items() if v["face"] < MIN_FACE]
-    fail += [f"{ph}: {v['fps']:.1f} fps" for ph, v in phases.items() if v["fps"] < MIN_FPS]
+    drop = set(drop_phases)
+    anchors = {"calib", "far", "near", "turn"}
+    if drop & anchors:
+        return False, [f"cannot drop anchor phases: {sorted(drop & anchors)}"]
+    fail = [f"{ph}: face {v['face']:.0%}" for ph, v in phases.items() if ph not in drop and v["face"] < MIN_FACE]
+    fail += [f"{ph}: {v['fps']:.1f} fps" for ph, v in phases.items() if ph not in drop and v["fps"] < MIN_FPS]
     if m.get("config") != "old":
         calib = phases["calib"]
         far, near = (phases.get(ph, {}).get("distance_cm") for ph in ("far", "near"))
@@ -112,19 +116,24 @@ def qc(args):
                 d = json.loads(q.read_text())
                 results[str(other)] = (d["meta"], d["phases"])
     print("session                          phase      frames  fps  face  dist cm  yaw deg")
+    drop = sorted({p.strip() for p in args.drop_phases.split(",") if p.strip()})
     for s in args.sessions:
         m, phases = results[s]
         aRuns = [ph["calib"]["distance_cm"] for mm, ph in results.values()
                  if mm.get("person") == m.get("person") and mm.get("config") == "laptop" and ph["calib"]["distance_cm"]]
-        passed, fail = checks(m, phases, np.median(aRuns) if aRuns else None)
+        passed, fail = checks(m, phases, np.median(aRuns) if aRuns else None, drop_phases=drop)
         if m.get("config") == "far65" and not aRuns:
             fail.append("C without an A of the same person: counts as other")
         for ph, v in phases.items():
+            tag = " [dropped]" if ph in drop else ""
             print(f"{Path(s).name[:32]:32s} {ph:9s} {v['frames']:6d} {v['fps']:4.0f} {v['face']:5.0%} "
-                  f"{v['distance_cm'] or float('nan'):8.1f} {v['yaw_deg'] or float('nan'):8.1f}")
+                  f"{v['distance_cm'] or float('nan'):8.1f} {v['yaw_deg'] or float('nan'):8.1f}{tag}")
         print(f"  -> {'PASS' if passed else 'FAIL'}" + ("" if not fail else ": " + "; ".join(fail)))
-        (Path(s) / "qc.json").write_text(json.dumps({"meta": m, "phases": phases, "passed": passed, "failures": fail,
-                                                     "c_counts_as_other": m.get("config") == "far65" and not aRuns}, indent=1))
+        out_qc = {"meta": m, "phases": phases, "passed": passed, "failures": fail,
+                  "c_counts_as_other": m.get("config") == "far65" and not aRuns}
+        if drop:
+            out_qc["drop_phases"] = drop
+        (Path(s) / "qc.json").write_text(json.dumps(out_qc, indent=1))
 
 
 def label(args):
@@ -194,10 +203,13 @@ def freeze(args):
         for s, (part, code) in split.items():
             q = json.loads((Path(s) / "qc.json").read_text())
             dist = {ph: None if v["distance_cm"] is None else round(v["distance_cm"], 1) for ph, v in q["phases"].items()}
-            entries.append({"session": Path(s).name, "person": person, "config": code, "split": part,
-                            "recorder": q["meta"].get("recorder", "python"), "distance_cm": dist,
-                            "far_near_span_cm": round(dist["far"] - dist["near"], 1),
-                            "log_sha256": sha(Path(s) / "log.jsonl"), "meta_sha256": sha(Path(s) / "session.json")})
+            entry = {"session": Path(s).name, "person": person, "config": code, "split": part,
+                     "recorder": q["meta"].get("recorder", "python"), "distance_cm": dist,
+                     "far_near_span_cm": round(dist["far"] - dist["near"], 1),
+                     "log_sha256": sha(Path(s) / "log.jsonl"), "meta_sha256": sha(Path(s) / "session.json")}
+            if q.get("drop_phases"):
+                entry["drop_phases"] = q["drop_phases"]
+            entries.append(entry)
     Path(args.out).write_text(json.dumps(entries, indent=1) + "\n")
     for e in entries:
         print(f"{e['split']:9s} {e['person']:5s} {e['config']:5s} {e['session']}")
@@ -210,6 +222,7 @@ def main():
     q = sub.add_parser("qc")
     q.add_argument("n2ucore")
     q.add_argument("sessions", nargs="+")
+    q.add_argument("--drop-phases", default="", help="comma-separated non-anchor phases dropped under RULE-T2-A2")
     lb = sub.add_parser("label")
     lb.add_argument("n2ucore")
     lb.add_argument("sessions", nargs="+")
